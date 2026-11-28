@@ -49,6 +49,11 @@ pub enum Subcommands {
         /// Path to output verbatim network file.
         output: PathBuf,
     },
+    /// Dump the piece keys to a file.
+    Keys {
+        /// Path to output keys file.
+        output: PathBuf,
+    },
     /// Generate graphical visualisations of the NNUE weights.
     VisNNUE,
     /// Dry-run the NNUE inference.

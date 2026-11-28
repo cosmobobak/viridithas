@@ -2,6 +2,14 @@
 
 #![allow(clippy::cast_possible_truncation)]
 
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+};
+
+use anyhow::Context;
+
 use crate::rng::XorShiftState;
 
 /// Implements a C-style for loop, for use in const fn.
@@ -76,6 +84,21 @@ pub static EP_KEYS: [u64; 64] = init_hash_keys().1;
 pub static CASTLE_KEYS: [u64; 16] = init_hash_keys().2;
 pub const SIDE_KEY: u64 = init_hash_keys().3;
 pub static HM_CLOCK_KEYS: [u64; 256] = init_hash_keys().4;
+
+pub fn dump_keys(output: &Path) -> anyhow::Result<()> {
+    let output_file = File::create(output)
+        .with_context(|| format!("Failed to create file at {}", output.display()))?;
+    let mut writer = BufWriter::new(output_file);
+    // SAFETY: look,
+    let slice = unsafe {
+        std::slice::from_raw_parts(
+            std::ptr::from_ref(&PIECE_KEYS).cast::<u8>(),
+            size_of_val(&PIECE_KEYS),
+        )
+    };
+    writer.write_all(slice)?;
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {

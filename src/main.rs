@@ -62,6 +62,8 @@ use cli::Subcommands::{
     Bench, EvalStats, License, Merge, NNUEDryRun, Perft, Quantise, Spsa, Verbatim, VisNNUE,
 };
 
+use crate::cli::Subcommands::Keys;
+
 /// The name of the engine.
 pub static NAME: &str = "Viridithas";
 /// The version of the engine.
@@ -148,6 +150,7 @@ fn main() -> anyhow::Result<()> {
         Some(Quantise { input, output }) => nnue::network::quantise(&input, &output),
         Some(Merge { input, output }) => nnue::network::merge(&input, &output),
         Some(Verbatim { output }) => nnue::network::dump_verbatim(&output),
+        Some(Keys { output }) => lookups::dump_keys(&output),
         Some(VisNNUE) => nnue::network::visualise_nnue(),
         Some(NNUEDryRun) => nnue::network::dry_run(),
         Some(Spsa { json }) => {
