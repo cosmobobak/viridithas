@@ -29,13 +29,7 @@ macro_rules! cfor {
 }
 
 #[allow(clippy::type_complexity)]
-const fn init_hash_keys() -> (
-    [[[[u64; 2]; 2]; 64]; 12],
-    [u64; 64],
-    [u64; 16],
-    u64,
-    [u64; 256],
-) {
+const fn init_hash_keys() -> ([[u64; 64]; 12], [u64; 64], [u64; 16], u64, [u64; 256]) {
     let mut state = XorShiftState::new();
     let mut piece_keys = [[0; 64]; 12];
     cfor!(let mut index = 0; index < 12; index += 1; {
@@ -77,25 +71,8 @@ const fn init_hash_keys() -> (
         });
     });
 
-    // blow up the piece keys:
-    let mut piece_keys_blowup = [[[[0u64; 2]; 2]; 64]; 12];
-
-    cfor!(let mut index = 0; index < 12; index += 1; {
-        cfor!(let mut sq = 0; sq < 64; sq += 1; {
-            let white_natural = piece_keys[index][sq];
-            let white_mirror = piece_keys[index][sq ^ 56];
-            let black_natural = piece_keys[1 ^ index][sq];
-            let black_mirror = piece_keys[1 ^ index][sq ^ 56];
-
-            piece_keys_blowup[index][sq][0][0] = white_natural;
-            piece_keys_blowup[index][sq][0][1] = white_mirror;
-            piece_keys_blowup[index][sq][1][0] = black_natural;
-            piece_keys_blowup[index][sq][1][1] = black_mirror;
-        });
-    });
-
     (
-        piece_keys_blowup,
+        piece_keys,
         ep_keys,
         castle_keys,
         side_key,
@@ -103,11 +80,29 @@ const fn init_hash_keys() -> (
     )
 }
 
-pub static PIECE_KEYS: [[[[u64; 2]; 2]; 64]; 12] = init_hash_keys().0;
+pub static PIECE_KEYS: [[u64; 64]; 12] = init_hash_keys().0;
 pub static EP_KEYS: [u64; 64] = init_hash_keys().1;
 pub static CASTLE_KEYS: [u64; 16] = init_hash_keys().2;
 pub const SIDE_KEY: u64 = init_hash_keys().3;
 pub static HM_CLOCK_KEYS: [u64; 256] = init_hash_keys().4;
+pub static PAWN_KEYS: [[[[u64; 2]; 2]; 64]; 2] = init_pawn_keys();
+
+const fn init_pawn_keys() -> [[[[u64; 2]; 2]; 64]; 2] {
+    let piece_keys = init_hash_keys().0;
+    let mut keys = [[[[0; 2]; 2]; 64]; 2];
+
+    cfor!(let mut colour = 0; colour < 2; colour += 1; {
+        cfor!(let mut sq = 0; sq < 64; sq += 1; {
+            cfor!(let mut pov = 0; pov < 2; pov += 1; {
+                cfor!(let mut mirror = 0; mirror < 2; mirror += 1; {
+                    keys[colour][sq][pov][mirror] =
+                        piece_keys[colour ^ pov][sq ^ (56 * pov) ^ (7 * mirror)];
+                });
+            });
+        });
+    });
+    keys
+}
 
 pub fn dump_keys(output: &Path) -> anyhow::Result<()> {
     let output_file = File::create(output)
@@ -129,10 +124,7 @@ mod tests {
     #[test]
     fn all_piece_keys_different() {
         use crate::lookups::PIECE_KEYS;
-        let mut hashkeys = PIECE_KEYS
-            .iter()
-            .flat_map(|&k| k[0][0])
-            .collect::<Vec<u64>>();
+        let mut hashkeys = PIECE_KEYS.iter().flat_map(|&k| k).collect::<Vec<u64>>();
         hashkeys.sort_unstable();
         let len_before = hashkeys.len();
         hashkeys.dedup();

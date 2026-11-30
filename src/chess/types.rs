@@ -13,7 +13,7 @@ use crate::{
         piecelayout::{PieceLayout, Threats},
         squareset::SquareSet,
     },
-    lookups::{CASTLE_KEYS, EP_KEYS, PIECE_KEYS, SIDE_KEY},
+    lookups::{CASTLE_KEYS, EP_KEYS, PAWN_KEYS, PIECE_KEYS, SIDE_KEY},
 };
 
 use super::piece::Col;
@@ -498,21 +498,22 @@ impl State {
         let mut keys = Keys::default();
         self.bbs.visit_pieces(|sq, piece| {
             let piece_key = PIECE_KEYS[piece][sq];
-            keys.zobrist ^= piece_key[0][0];
+            keys.zobrist ^= piece_key;
             if piece.piece_type() == PieceType::Pawn {
-                keys.pawn[0][0] ^= piece_key[0][0];
-                keys.pawn[0][1] ^= piece_key[0][1];
-                keys.pawn[1][0] ^= piece_key[1][0];
-                keys.pawn[1][1] ^= piece_key[1][1];
+                let pawn_keys = PAWN_KEYS[piece.colour().index()][sq.index()];
+                keys.pawn[0][0] ^= pawn_keys[0][0];
+                keys.pawn[0][1] ^= pawn_keys[0][1];
+                keys.pawn[1][0] ^= pawn_keys[1][0];
+                keys.pawn[1][1] ^= pawn_keys[1][1];
             } else {
-                keys.non_pawn[piece.colour()] ^= piece_key[0][0];
+                keys.non_pawn[piece.colour()] ^= piece_key;
                 if piece.piece_type() == PieceType::King {
-                    keys.major ^= piece_key[0][0];
-                    keys.minor ^= piece_key[0][0];
+                    keys.major ^= piece_key;
+                    keys.minor ^= piece_key;
                 } else if matches!(piece.piece_type(), PieceType::Queen | PieceType::Rook) {
-                    keys.major ^= piece_key[0][0];
+                    keys.major ^= piece_key;
                 } else {
-                    keys.minor ^= piece_key[0][0];
+                    keys.minor ^= piece_key;
                 }
             }
         });

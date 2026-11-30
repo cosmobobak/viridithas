@@ -275,7 +275,7 @@ impl ThreadData<'_> {
 fn cont_corrhist_index(ss: &[StackFrame; MAX_DEPTH + 1], height: usize, back: usize) -> u64 {
     let ch1 = ss[height - 1].ch_idx;
     let ch2 = ss[height - back].ch_idx;
-    PIECE_KEYS[ch1.piece][ch1.to][0][0] ^ PIECE_KEYS[ch2.piece][ch2.to][0][0]
+    PIECE_KEYS[ch1.piece][ch1.to] ^ PIECE_KEYS[ch2.piece][ch2.to]
 }
 
 pub fn caphist_piece_type(pos: &Board, mv: Move) -> PieceType {
