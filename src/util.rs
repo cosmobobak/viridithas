@@ -135,6 +135,25 @@ impl<T, const SIZE: usize> Align<[T; SIZE]> {
         // SAFETY: Reducing to a smaller region is perfectly sound.
         unsafe { &mut *std::ptr::from_mut(self).cast::<Align<[T; SHORT]>>() }
     }
+
+    pub fn aligned_rows<const ROW: usize>(&self) -> &[Align<[T; ROW]>] {
+        const {
+            assert!(
+                ROW != 0 && SIZE.is_multiple_of(ROW),
+                "array length must be a multiple of the row length"
+            );
+            assert!(
+                size_of::<Align<[T; ROW]>>() == ROW * size_of::<T>(),
+                "row size must be a multiple of the alignment"
+            );
+        }
+
+        // SAFETY: Index 0 is 64-byte aligned, and, by assertion above,
+        //         the rows we are splitting ourselves into evenly
+        //         divide the array in such a way that they will all be
+        //         correctly aligned themselves.
+        unsafe { std::slice::from_raw_parts(self.0.as_ptr().cast(), SIZE / ROW) }
+    }
 }
 
 /// An unsafe `Send` wrapper around a raw pointer, to transport a

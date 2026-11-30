@@ -216,7 +216,7 @@ struct QuantisedNetwork {
 pub struct NNUEParams {
     pub l0_aux:       Align<[ i8; TIPP_FEATURES * L0_OUT]>,
     // TODO: Should this be i8-quantised?
-    pub l0_pawngram:  Align<[i16; PAWNGRAM_FEATURES * L0_OUT]>,
+    pub l0_pawngram:  Align<[i16; L0_OUT * PAWNGRAM_FEATURES]>,
     pub l0_weights:   Align<[i16; PSQT_FEATURES * L0_OUT * BUCKETS]>,
     pub l0_biases:    Align<[i16; L0_OUT]>,
     pub l1_weights:  [Align<[ i8; L1_IN * L1_OUT]>; OUTPUT_BUCKETS],
@@ -1177,26 +1177,6 @@ impl NNUEParams {
             Box::from_raw(ptr.cast())
         }
     }
-
-    pub fn select_feature_weights(&self, bucket: usize) -> &Align<[i16; PSQT_FEATURES * L0_OUT]> {
-        // handle mirroring
-        let bucket = bucket % BUCKETS;
-        let start = bucket * PSQT_FEATURES * L0_OUT;
-        let end = start + PSQT_FEATURES * L0_OUT;
-        let slice = &self.l0_weights[start..end];
-        // SAFETY: The resulting slice is indeed INPUT × L0_OUT long,
-        // and we check that the slice is aligned to 64 bytes.
-        // additionally, we're generating the reference from our own data,
-        // so we know that the lifetime is valid.
-        unsafe {
-            // don't immediately cast to Align64, as we want to check the alignment first.
-            let ptr = slice.as_ptr();
-            assert_eq!(ptr.align_offset(64), 0);
-            // alignments are sensible, so we can safely cast.
-            #[allow(clippy::cast_ptr_alignment)]
-            &*ptr.cast()
-        }
-    }
 }
 
 pub fn quantise(input: &std::path::Path, output: &std::path::Path) -> anyhow::Result<()> {
@@ -1414,7 +1394,10 @@ impl BucketAccumulatorCache {
             }
         });
 
-        let weights = nnue_params.select_feature_weights(bucket);
+        let matrix_rows = nnue_params
+            .l0_weights
+            .aligned_rows::<{ PSQT_FEATURES * L0_OUT }>();
+        let weights = &matrix_rows[bucket % BUCKETS];
 
         accumulator::vector_update_inplace_psqt(cache_acc, weights, &adds, &subs);
 
@@ -1710,7 +1693,11 @@ impl NNUEState {
             let mut curr_index = source;
             let king = pos.state.bbs.king_sq(C::COLOUR);
             let bucket = BUCKET_MAP[king.relative_to(C::COLOUR)];
-            let weights = nnue_params.select_feature_weights(bucket);
+            let matrix_rows = nnue_params
+                .l0_weights
+                .aligned_rows::<{ PSQT_FEATURES * L0_OUT }>();
+            let weights = &matrix_rows[bucket % BUCKETS];
+
             let mut adds = ArrayVec::<_, 32>::new();
             let mut subs = ArrayVec::<_, 32>::new();
 
@@ -1797,7 +1784,10 @@ impl NNUEState {
     ) {
         let bucket = BUCKET_MAP[king.relative_to(colour)];
 
-        let bucket = nnue_params.select_feature_weights(bucket);
+        let matrix_rows = nnue_params
+            .l0_weights
+            .aligned_rows::<{ PSQT_FEATURES * L0_OUT }>();
+        let bucket = &matrix_rows[bucket % BUCKETS];
 
         let src = &src_acc.halves[colour];
         let tgt = &mut tgt_acc.halves[colour];
@@ -1845,6 +1835,8 @@ impl NNUEState {
     /// Evaluate the final layer on the partial activations.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     pub fn evaluate(&self, nn: &NNUEParams, board: &Board) -> i32 {
+        use crate::chess::types::File;
+
         const K: f32 = SCALE as f32;
 
         debug_assert!(
@@ -1856,6 +1848,7 @@ impl NNUEState {
         );
 
         let stm = board.turn();
+        let ntm = !stm;
         let out = output_bucket(board);
 
         let psqt_acc = &self.psqt_accumulators[self.current_acc];
@@ -1878,6 +1871,16 @@ impl NNUEState {
             ]
         };
 
+        let stm_gram_index = board.state.keys.pawn[stm]
+            [usize::from(board.state.bbs.king_sq(stm).file() >= File::E)]
+            % PAWNGRAM_FEATURES as u64;
+        let ntm_gram_index = board.state.keys.pawn[ntm]
+            [usize::from(board.state.bbs.king_sq(ntm).file() >= File::E)]
+            % PAWNGRAM_FEATURES as u64;
+        let pawngram = nn.l0_pawngram.aligned_rows::<L0_OUT>();
+        let stm_gram = &pawngram[stm_gram_index as usize];
+        let ntm_gram = &pawngram[ntm_gram_index as usize];
+
         let mut l2_inputs = Align([0.0; L2_IN]);
         let mut l3_inputs = Align([0.0; L3_IN]);
 
@@ -1886,6 +1889,8 @@ impl NNUEState {
             ntm_psqt,
             stm_thrt,
             ntm_thrt,
+            stm_gram,
+            ntm_gram,
             &nn.l1_weights[out],
             &nn.l1_bias[out],
             &mut l2_inputs,

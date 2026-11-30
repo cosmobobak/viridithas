@@ -10,24 +10,10 @@ pub struct Accumulator {
     pub halves: [Align<[i16; ACC_LEN]>; 2],
 }
 
-#[allow(clippy::inline_always)]
-#[inline(always)]
-unsafe fn slice_to_aligned<T>(slice: &[T]) -> &Align<[T; ACC_LEN]> {
-    debug_assert_eq!(slice.len(), ACC_LEN);
-    // don't immediately cast to Align64, as we want to check the alignment first.
-    let ptr = slice.as_ptr();
-    debug_assert_eq!(ptr.align_offset(64), 0);
-    // Safety: alignments are sensible, so we can safely cast.
-    #[allow(clippy::cast_ptr_alignment)]
-    unsafe {
-        &*ptr.cast()
-    }
-}
-
 mod simd {
     use arrayvec::ArrayVec;
 
-    use super::{Align, PSQT_FEATURES, PsqtFeatureIndex, slice_to_aligned};
+    use super::{Align, PSQT_FEATURES, PsqtFeatureIndex};
     use crate::{
         chess::{
             board::{Board, movegen::attacks_by_type},
@@ -62,19 +48,14 @@ mod simd {
         // SAFETY: we never hold multiple mutable references, we never mutate immutable memory,
         // we use iterators to ensure that we're staying in-bounds, etc.
         unsafe {
+            let rows = bucket.aligned_rows::<ACC_LEN>();
             let mut add_blocks = ArrayVec::<_, 32>::new();
             let mut sub_blocks = ArrayVec::<_, 32>::new();
             for &add_index in adds {
-                let add_index = add_index.index() * ACC_LEN;
-                add_blocks.push(slice_to_aligned(
-                    bucket.get_unchecked(add_index..add_index + ACC_LEN),
-                ));
+                add_blocks.push(rows.get_unchecked(add_index.index()));
             }
             for &sub_index in subs {
-                let sub_index = sub_index.index() * ACC_LEN;
-                sub_blocks.push(slice_to_aligned(
-                    bucket.get_unchecked(sub_index..sub_index + ACC_LEN),
-                ));
+                sub_blocks.push(rows.get_unchecked(sub_index.index()));
             }
             let mut registers = [simd::zero_i16(); REGISTERS];
             for i in 0..ACC_LEN / UNROLL {
@@ -472,16 +453,14 @@ mod simd {
         add: PsqtFeatureIndex,
         sub: PsqtFeatureIndex,
     ) {
-        let offset_add = add.index() * ACC_LEN;
-        let offset_sub = sub.index() * ACC_LEN;
+        let rows = bucket.aligned_rows::<ACC_LEN>();
         let s_block;
         let a_block;
-        // SAFETY: offset_{add,sub} are multiples of LAYER_1_SIZE, and so are correctly-aligned.
-        // additionally, as they originate from FeatureIndex, the L1-SIZE slices are all in bounds,
-        // as FeatureIndex ranges in 0..704.
+        // SAFETY: the feature indices originate from PsqtFeatureIndex, and so are
+        // in 0..PSQT_FEATURES, which is the number of rows in `bucket`.
         unsafe {
-            s_block = slice_to_aligned(bucket.get_unchecked(offset_sub..offset_sub + ACC_LEN));
-            a_block = slice_to_aligned(bucket.get_unchecked(offset_add..offset_add + ACC_LEN));
+            s_block = rows.get_unchecked(sub.index());
+            a_block = rows.get_unchecked(add.index());
         }
         for i in 0..ACC_LEN / I16_CHUNK {
             // SAFETY: we never hold multiple mutable references, we never mutate immutable memory, etc.
@@ -505,19 +484,16 @@ mod simd {
         sub1: PsqtFeatureIndex,
         sub2: PsqtFeatureIndex,
     ) {
-        let offset_add = add.index() * ACC_LEN;
-        let offset_sub1 = sub1.index() * ACC_LEN;
-        let offset_sub2 = sub2.index() * ACC_LEN;
+        let rows = bucket.aligned_rows::<ACC_LEN>();
         let a_block;
         let s_block1;
         let s_block2;
-        // SAFETY: offset_{add,sub}{1,2} are all multiples of LAYER_1_SIZE, and so are correctly-aligned.
-        // additionally, as they originate from FeatureIndex, the L1-SIZE slices are all in bounds, as
-        // FeatureIndex ranges in 0..704.
+        // SAFETY: the feature indices originate from PsqtFeatureIndex, and so are
+        // in 0..PSQT_FEATURES, which is the number of rows in `bucket`.
         unsafe {
-            a_block = slice_to_aligned(bucket.get_unchecked(offset_add..offset_add + ACC_LEN));
-            s_block1 = slice_to_aligned(bucket.get_unchecked(offset_sub1..offset_sub1 + ACC_LEN));
-            s_block2 = slice_to_aligned(bucket.get_unchecked(offset_sub2..offset_sub2 + ACC_LEN));
+            a_block = rows.get_unchecked(add.index());
+            s_block1 = rows.get_unchecked(sub1.index());
+            s_block2 = rows.get_unchecked(sub2.index());
         }
         for i in 0..ACC_LEN / I16_CHUNK {
             // SAFETY: we never hold multiple mutable references, we never mutate immutable memory, etc.
@@ -544,22 +520,18 @@ mod simd {
         sub1: PsqtFeatureIndex,
         sub2: PsqtFeatureIndex,
     ) {
-        let offset_add1 = add1.index() * ACC_LEN;
-        let offset_add2 = add2.index() * ACC_LEN;
-        let offset_sub1 = sub1.index() * ACC_LEN;
-        let offset_sub2 = sub2.index() * ACC_LEN;
+        let rows = bucket.aligned_rows::<ACC_LEN>();
         let a_block1;
         let a_block2;
         let s_block1;
         let s_block2;
-        // SAFETY: offset_{add,sub}{1,2} are all multiples of LAYER_1_SIZE, and so are correctly-aligned.
-        // additionally, as they originate from FeatureIndex, the L1-SIZE slices are all in bounds, as
-        // FeatureIndex ranges in 0..704.
+        // SAFETY: the feature indices originate from PsqtFeatureIndex, and so are
+        // in 0..PSQT_FEATURES, which is the number of rows in `bucket`.
         unsafe {
-            a_block1 = slice_to_aligned(bucket.get_unchecked(offset_add1..offset_add1 + ACC_LEN));
-            a_block2 = slice_to_aligned(bucket.get_unchecked(offset_add2..offset_add2 + ACC_LEN));
-            s_block1 = slice_to_aligned(bucket.get_unchecked(offset_sub1..offset_sub1 + ACC_LEN));
-            s_block2 = slice_to_aligned(bucket.get_unchecked(offset_sub2..offset_sub2 + ACC_LEN));
+            a_block1 = rows.get_unchecked(add1.index());
+            a_block2 = rows.get_unchecked(add2.index());
+            s_block1 = rows.get_unchecked(sub1.index());
+            s_block2 = rows.get_unchecked(sub2.index());
         }
         for i in 0..ACC_LEN / I16_CHUNK {
             // SAFETY: we never hold multiple mutable references, we never mutate immutable memory, etc.
