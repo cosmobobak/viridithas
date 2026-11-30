@@ -32,7 +32,8 @@ pub static FT_OUTPUT_FILE: std::sync::LazyLock<
 mod simd {
     use crate::nnue::{
         network::{
-            Align, L1_CHUNK_PER_32, L1_IN, L1_OUT, L2_IN, L2_OUT, L3_IN, QA,
+            Align, L0_OUT, L1_CHUNK_PER_32, L1_IN, L1_OUT, L2_IN, L2_OUT, L3_IN, PAWNGRAM_FEATURES,
+            QA,
             layers::{AVX512CHUNK, FT_SHIFT, L1_MUL, SWISH_K},
         },
         simd::{self, F32_CHUNK, I16_CHUNK, S, U8_CHUNK, VecI32},
@@ -102,6 +103,7 @@ mod simd {
         ntm_psqt: &Align<[i16; L1_IN]>,
         stm_thrt: &Align<[i16; L1_IN]>,
         ntm_thrt: &Align<[i16; L1_IN]>,
+        pawngram: &Align<[i16; PAWNGRAM_FEATURES * L0_OUT]>,
         weights: &Align<[i8; L1_IN * L1_OUT]>,
         biases: &Align<[f32; L1_OUT]>,
         output: &mut Align<[f32; L1_OUT]>,
@@ -147,6 +149,8 @@ mod simd {
                 // the threat accumulator stores only the sum of threat matrix rows.
                 let psqt_ptr = psqt.as_ptr();
                 let thrt_ptr = thrt.as_ptr();
+                // TODO: calculate gram_ptr by selecting the turn + king-side pawn hash
+                //       modulo the gram size then treat it the same as psqt/thrt.
 
                 for i in (0..L1_PAIR_COUNT).step_by(I16_CHUNK * 2) {
                     // load the left-hand pair inputs

@@ -268,7 +268,7 @@ impl MovePicker {
 
         let threats = board.state.threats.all;
         #[expect(clippy::cast_possible_truncation)]
-        let pawn_index = (board.state.keys.pawn % HASH_HISTORY_SIZE as u64) as usize;
+        let pawn_index = (board.state.keys.pawn[0][0] % HASH_HISTORY_SIZE as u64) as usize;
 
         let turn = board.turn();
         let us = board.state.bbs.colours[turn];

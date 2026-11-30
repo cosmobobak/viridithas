@@ -438,8 +438,14 @@ impl<T> IndexMut<ContHistIndex> for [[T; 64]; 12] {
 pub struct Keys {
     /// The Zobrist hash of the board.
     pub zobrist: u64,
-    /// The Zobrist hash of the pawns on the board.
-    pub pawn: u64,
+    /// The Zobrist hashes of the pawns on the board.
+    ///
+    /// These keys are
+    /// - white-POV, kingside
+    /// - white-POV, queenside
+    /// - black-POV, kingside
+    /// - black-POV, queenside
+    pub pawn: [[u64; 2]; 2],
     /// The Zobrist hash of the non-pawns on the board, split by side.
     pub non_pawn: [u64; 2],
     /// The Zobrist hash of the minor pieces on the board.
@@ -492,18 +498,21 @@ impl State {
         let mut keys = Keys::default();
         self.bbs.visit_pieces(|sq, piece| {
             let piece_key = PIECE_KEYS[piece][sq];
-            keys.zobrist ^= piece_key;
+            keys.zobrist ^= piece_key[0][0];
             if piece.piece_type() == PieceType::Pawn {
-                keys.pawn ^= piece_key;
+                keys.pawn[0][0] ^= piece_key[0][0];
+                keys.pawn[0][1] ^= piece_key[0][1];
+                keys.pawn[1][0] ^= piece_key[1][0];
+                keys.pawn[1][1] ^= piece_key[1][1];
             } else {
-                keys.non_pawn[piece.colour()] ^= piece_key;
+                keys.non_pawn[piece.colour()] ^= piece_key[0][0];
                 if piece.piece_type() == PieceType::King {
-                    keys.major ^= piece_key;
-                    keys.minor ^= piece_key;
+                    keys.major ^= piece_key[0][0];
+                    keys.minor ^= piece_key[0][0];
                 } else if matches!(piece.piece_type(), PieceType::Queen | PieceType::Rook) {
-                    keys.major ^= piece_key;
+                    keys.major ^= piece_key[0][0];
                 } else {
-                    keys.minor ^= piece_key;
+                    keys.minor ^= piece_key[0][0];
                 }
             }
         });

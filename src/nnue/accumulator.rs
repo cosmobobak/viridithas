@@ -36,7 +36,7 @@ mod simd {
         },
         nnue::{
             network::{
-                ACC_LEN, AUX_FEATURES, AuxUpdateBuffer, PAWN_TUPLE_FEATURES,
+                ACC_LEN, AuxUpdateBuffer, PAWN_TUPLE_FEATURES, TIPP_FEATURES,
                 feature::{pawn_pawn_index, threat_index},
                 pawn_updates::PAWN_PAWN_MASKS,
             },
@@ -107,7 +107,7 @@ mod simd {
     pub fn vector_update_aux(
         src_acc: &Align<[i16; ACC_LEN]>,
         dst_acc: &mut Align<[i16; ACC_LEN]>,
-        weights: &Align<[i8; AUX_FEATURES * ACC_LEN]>,
+        weights: &Align<[i8; TIPP_FEATURES * ACC_LEN]>,
         updates: &AuxUpdateBuffer,
         king: Square,
         colour: Colour,
@@ -369,7 +369,7 @@ mod simd {
     }
 
     pub fn refresh_aux(
-        weights: &Align<[i8; AUX_FEATURES * ACC_LEN]>,
+        weights: &Align<[i8; TIPP_FEATURES * ACC_LEN]>,
         acc: &mut Align<[i16; ACC_LEN]>,
         board: &Board,
         colour: Colour,

@@ -29,7 +29,13 @@ macro_rules! cfor {
 }
 
 #[allow(clippy::type_complexity)]
-const fn init_hash_keys() -> ([[u64; 64]; 12], [u64; 64], [u64; 16], u64, [u64; 256]) {
+const fn init_hash_keys() -> (
+    [[[[u64; 2]; 2]; 64]; 12],
+    [u64; 64],
+    [u64; 16],
+    u64,
+    [u64; 256],
+) {
     let mut state = XorShiftState::new();
     let mut piece_keys = [[0; 64]; 12];
     cfor!(let mut index = 0; index < 12; index += 1; {
@@ -70,8 +76,26 @@ const fn init_hash_keys() -> ([[u64; 64]; 12], [u64; 64], [u64; 16], u64, [u64; 
             halfmove_clock_keys[i + j] = key;
         });
     });
+
+    // blow up the piece keys:
+    let mut piece_keys_blowup = [[[[0u64; 2]; 2]; 64]; 12];
+
+    cfor!(let mut index = 0; index < 12; index += 1; {
+        cfor!(let mut sq = 0; sq < 64; sq += 1; {
+            let white_natural = piece_keys[index][sq];
+            let white_mirror = piece_keys[index][sq ^ 56];
+            let black_natural = piece_keys[1 ^ index][sq];
+            let black_mirror = piece_keys[1 ^ index][sq ^ 56];
+
+            piece_keys_blowup[index][sq][0][0] = white_natural;
+            piece_keys_blowup[index][sq][0][1] = white_mirror;
+            piece_keys_blowup[index][sq][1][0] = black_natural;
+            piece_keys_blowup[index][sq][1][1] = black_mirror;
+        });
+    });
+
     (
-        piece_keys,
+        piece_keys_blowup,
         ep_keys,
         castle_keys,
         side_key,
@@ -79,7 +103,7 @@ const fn init_hash_keys() -> ([[u64; 64]; 12], [u64; 64], [u64; 16], u64, [u64; 
     )
 }
 
-pub static PIECE_KEYS: [[u64; 64]; 12] = init_hash_keys().0;
+pub static PIECE_KEYS: [[[[u64; 2]; 2]; 64]; 12] = init_hash_keys().0;
 pub static EP_KEYS: [u64; 64] = init_hash_keys().1;
 pub static CASTLE_KEYS: [u64; 16] = init_hash_keys().2;
 pub const SIDE_KEY: u64 = init_hash_keys().3;
@@ -105,7 +129,10 @@ mod tests {
     #[test]
     fn all_piece_keys_different() {
         use crate::lookups::PIECE_KEYS;
-        let mut hashkeys = PIECE_KEYS.iter().flat_map(|&k| k).collect::<Vec<u64>>();
+        let mut hashkeys = PIECE_KEYS
+            .iter()
+            .flat_map(|&k| k[0][0])
+            .collect::<Vec<u64>>();
         hashkeys.sort_unstable();
         let len_before = hashkeys.len();
         hashkeys.dedup();

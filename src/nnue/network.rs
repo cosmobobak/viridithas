@@ -55,8 +55,10 @@ pub const PSQT_FEATURES: usize = (12 - MERGE_KING_PLANES as usize) * 64;
 pub const PAWN_TUPLE_FEATURES: usize = 96 * 95 / 2;
 /// The number of features for threats.
 pub const THREAT_FEATURES: usize = 59808;
-/// The number of features present in the non-psqt part of the input.
-pub const AUX_FEATURES: usize = THREAT_FEATURES + PAWN_TUPLE_FEATURES;
+/// The number of separable pawn hash bucket features.
+pub const PAWNGRAM_FEATURES: usize = 1 << 14;
+/// The number of features present in the ti + pp part of the input.
+pub const TIPP_FEATURES: usize = THREAT_FEATURES + PAWN_TUPLE_FEATURES;
 
 pub const L0_OUT: usize = 1024;
 pub const ACC_LEN: usize = L0_OUT * 2 / 2;
@@ -156,7 +158,8 @@ pub fn nnue_checksum() -> u64 {
 #[rustfmt::skip]
 #[repr(C)]
 struct UnquantisedNetwork {
-    l0_aux:        [f32; AUX_FEATURES * L0_OUT],
+    l0_aux:        [f32; TIPP_FEATURES * L0_OUT],
+    l0_pawngram:   [f32; PAWNGRAM_FEATURES * L0_OUT],
     // extra bucket for the feature-factoriser.
     l0_weights:    [f32; 12 * 64 * L0_OUT * (BUCKETS + UNQUANTISED_HAS_FACTORISER as usize)],
     l0_biases:     [f32; L0_OUT],
@@ -176,7 +179,8 @@ struct UnquantisedNetwork {
 #[rustfmt::skip]
 #[repr(C)]
 struct MergedNetwork {
-    l0_aux:       [f32; AUX_FEATURES * L0_OUT],
+    l0_aux:       [f32; TIPP_FEATURES * L0_OUT],
+    l0_pawngram:  [f32; PAWNGRAM_FEATURES * L0_OUT],
     l0_weights:   [f32; 12 * 64 * L0_OUT * BUCKETS],
     l0_biases:    [f32; L0_OUT],
     l1_weights: [[[f32; L1_OUT]; OUTPUT_BUCKETS]; L1_IN],
@@ -192,7 +196,9 @@ struct MergedNetwork {
 #[repr(C)]
 #[derive(PartialEq, Debug)]
 struct QuantisedNetwork {
-    l0_aux:       [ i8; AUX_FEATURES * L0_OUT],
+    l0_aux:       [ i8; TIPP_FEATURES * L0_OUT],
+    // TODO: Should this be i8-quantised?
+    l0_pawngram:  [i16; PAWNGRAM_FEATURES * L0_OUT],
     l0_weights:   [i16; PSQT_FEATURES * L0_OUT * BUCKETS],
     l0_biases:    [i16; L0_OUT],
     l1_weights: [[[ i8; L1_OUT]; OUTPUT_BUCKETS]; L1_IN],
@@ -208,7 +214,9 @@ struct QuantisedNetwork {
 #[rustfmt::skip]
 #[repr(C)]
 pub struct NNUEParams {
-    pub l0_aux:       Align<[ i8; AUX_FEATURES * L0_OUT]>,
+    pub l0_aux:       Align<[ i8; TIPP_FEATURES * L0_OUT]>,
+    // TODO: Should this be i8-quantised?
+    pub l0_pawngram:  Align<[i16; PAWNGRAM_FEATURES * L0_OUT]>,
     pub l0_weights:   Align<[i16; PSQT_FEATURES * L0_OUT * BUCKETS]>,
     pub l0_biases:    Align<[i16; L0_OUT]>,
     pub l1_weights:  [Align<[ i8; L1_IN * L1_OUT]>; OUTPUT_BUCKETS],
@@ -302,9 +310,14 @@ impl UnquantisedNetwork {
             }
         }
 
-        // copy the threat weights
-        for i in 0..AUX_FEATURES * L0_OUT {
+        // copy the threat + pawn pair weights
+        for i in 0..TIPP_FEATURES * L0_OUT {
             net.l0_aux[i] = self.l0_aux[i];
+        }
+
+        // copy the pawngram weights
+        for i in 0..PAWNGRAM_FEATURES * L0_OUT {
+            net.l0_pawngram[i] = self.l0_pawngram[i];
         }
 
         // copy the biases
@@ -515,14 +528,25 @@ impl MergedNetwork {
             assert_eq!(PSQT_FEATURES, things_written);
         }
 
-        // transfer the threat plane weights:
+        // transfer the threat + pawn pair weights:
         for (src, tgt) in self.l0_aux.iter().zip(net.l0_aux.iter_mut()) {
             let scaled = *src * f32::from(QA);
             if scaled.abs() > QA_BOUND {
-                eprintln!("threat plane weight {scaled} is too large (max = {QA_BOUND})");
+                eprintln!("threat / pawn pair weight {scaled} is too large (max = {QA_BOUND})");
             }
             // directly hard-quantised to i8.
             *tgt = scaled.clamp(f32::from(i8::MIN), f32::from(i8::MAX)).round() as i8;
+        }
+
+        // transfer the pawngram weights:
+        for (src, tgt) in self.l0_pawngram.iter().zip(net.l0_pawngram.iter_mut()) {
+            let scaled = *src * f32::from(QA);
+            if scaled.abs() > QA_BOUND {
+                eprintln!("pawngram weight {scaled} is too large (max = {QA_BOUND})");
+            }
+            // // directly hard-quantised to i8.
+            // *tgt = scaled.clamp(f32::from(i8::MIN), f32::from(i8::MAX)).round() as i8;
+            *tgt = scaled.clamp(-QA_BOUND, QA_BOUND).round() as i16;
         }
 
         // quantise the FT biases
@@ -582,8 +606,11 @@ impl QuantisedNetwork {
         // permute the feature transformer biases
         repermute_l0_bias(&mut net.l0_biases, &self.l0_biases);
 
-        // repermute the threat plane weights
+        // repermute the threat / pawn pair weights
         repermute_l0_aux(&mut net.l0_aux, &self.l0_aux);
+
+        // repermute the pawngram weights
+        repermute_l0_pawngram(&mut net.l0_pawngram, &self.l0_pawngram);
 
         // transpose FT weights and biases so that packus transposes it back to the intended order
         if use_simd {
@@ -631,12 +658,11 @@ impl QuantisedNetwork {
                 }
             }
 
+            // now the same for the threat / pawn pair weights
             let mut i8_regs = vec![[0i8; 8]; num_regs];
-
-            // now the same for the threat plane weights
             let mut threat_weights: Vec<&mut PermChunk<i8>> =
                 net.l0_aux.chunks_exact_const_mut().iter_mut().collect();
-            for row in 0..AUX_FEATURES {
+            for row in 0..TIPP_FEATURES {
                 let base = row * L0_OUT / num_chunks;
                 for i in (0..L1_IN / num_chunks).step_by(num_regs) {
                     for j in 0..num_regs {
@@ -645,6 +671,26 @@ impl QuantisedNetwork {
 
                     for j in 0..num_regs {
                         *threat_weights[base + i + j] = i8_regs[order[j]];
+                    }
+                }
+            }
+
+            // and pawngram
+            let mut i16_regs = vec![[0i16; 8]; num_regs];
+            let mut pawngram_weights: Vec<&mut PermChunk<i16>> = net
+                .l0_pawngram
+                .chunks_exact_const_mut()
+                .iter_mut()
+                .collect();
+            for row in 0..PAWNGRAM_FEATURES {
+                let base = row * L0_OUT / num_chunks;
+                for i in (0..L1_IN / num_chunks).step_by(num_regs) {
+                    for j in 0..num_regs {
+                        i16_regs[j] = *pawngram_weights[base + i + j];
+                    }
+
+                    for j in 0..num_regs {
+                        *pawngram_weights[base + i + j] = i16_regs[order[j]];
                     }
                 }
             }
@@ -770,10 +816,27 @@ fn repermute_l0_psqt_bucket(
 }
 
 fn repermute_l0_aux(
-    tgt: &mut Align<[i8; AUX_FEATURES * L0_OUT]>,
-    unsorted: &[i8; AUX_FEATURES * L0_OUT],
+    tgt: &mut Align<[i8; TIPP_FEATURES * L0_OUT]>,
+    unsorted: &[i8; TIPP_FEATURES * L0_OUT],
 ) {
-    for i in 0..AUX_FEATURES {
+    for i in 0..TIPP_FEATURES {
+        let feature = i * L0_OUT;
+        for (tgt_index, src_index) in REPERMUTE_INDICES.iter().copied().enumerate() {
+            tgt[feature + tgt_index] = unsorted[feature + src_index];
+        }
+        for (tgt_index, src_index) in REPERMUTE_INDICES.iter().copied().enumerate() {
+            let tgt_index = tgt_index + L1_IN / 2;
+            let src_index = src_index + L1_IN / 2;
+            tgt[feature + tgt_index] = unsorted[feature + src_index];
+        }
+    }
+}
+
+fn repermute_l0_pawngram(
+    tgt: &mut Align<[i16; PAWNGRAM_FEATURES * L0_OUT]>,
+    unsorted: &[i16; PAWNGRAM_FEATURES * L0_OUT],
+) {
+    for i in 0..PAWNGRAM_FEATURES {
         let feature = i * L0_OUT;
         for (tgt_index, src_index) in REPERMUTE_INDICES.iter().copied().enumerate() {
             tgt[feature + tgt_index] = unsorted[feature + src_index];

@@ -960,35 +960,41 @@ impl Board {
         self.state.keys.zobrist ^= SIDE_KEY;
         for &PsqtFeatureUpdate { sq, piece } in update_buffer.psqt.subs() {
             let piece_key = PIECE_KEYS[piece][sq];
-            self.state.keys.zobrist ^= piece_key;
+            self.state.keys.zobrist ^= piece_key[0][0];
             if piece.piece_type() == PieceType::Pawn {
-                self.state.keys.pawn ^= piece_key;
+                self.state.keys.pawn[0][0] ^= piece_key[0][0];
+                self.state.keys.pawn[0][1] ^= piece_key[0][1];
+                self.state.keys.pawn[1][0] ^= piece_key[1][0];
+                self.state.keys.pawn[1][1] ^= piece_key[1][1];
             } else {
-                self.state.keys.non_pawn[piece.colour()] ^= piece_key;
+                self.state.keys.non_pawn[piece.colour()] ^= piece_key[0][0];
                 if piece.piece_type() == PieceType::King {
-                    self.state.keys.major ^= piece_key;
-                    self.state.keys.minor ^= piece_key;
+                    self.state.keys.major ^= piece_key[0][0];
+                    self.state.keys.minor ^= piece_key[0][0];
                 } else if matches!(piece.piece_type(), PieceType::Queen | PieceType::Rook) {
-                    self.state.keys.major ^= piece_key;
+                    self.state.keys.major ^= piece_key[0][0];
                 } else {
-                    self.state.keys.minor ^= piece_key;
+                    self.state.keys.minor ^= piece_key[0][0];
                 }
             }
         }
         for &PsqtFeatureUpdate { sq, piece } in update_buffer.psqt.adds() {
             let piece_key = PIECE_KEYS[piece][sq];
-            self.state.keys.zobrist ^= piece_key;
+            self.state.keys.zobrist ^= piece_key[0][0];
             if piece.piece_type() == PieceType::Pawn {
-                self.state.keys.pawn ^= piece_key;
+                self.state.keys.pawn[0][0] ^= piece_key[0][0];
+                self.state.keys.pawn[0][1] ^= piece_key[0][1];
+                self.state.keys.pawn[1][0] ^= piece_key[1][0];
+                self.state.keys.pawn[1][1] ^= piece_key[1][1];
             } else {
-                self.state.keys.non_pawn[piece.colour()] ^= piece_key;
+                self.state.keys.non_pawn[piece.colour()] ^= piece_key[0][0];
                 if piece.piece_type() == PieceType::King {
-                    self.state.keys.major ^= piece_key;
-                    self.state.keys.minor ^= piece_key;
+                    self.state.keys.major ^= piece_key[0][0];
+                    self.state.keys.minor ^= piece_key[0][0];
                 } else if matches!(piece.piece_type(), PieceType::Queen | PieceType::Rook) {
-                    self.state.keys.major ^= piece_key;
+                    self.state.keys.major ^= piece_key[0][0];
                 } else {
-                    self.state.keys.minor ^= piece_key;
+                    self.state.keys.minor ^= piece_key[0][0];
                 }
             }
         }
@@ -1133,11 +1139,11 @@ impl Board {
             .map_or(piece, |promo| Piece::new(src_piece.colour(), promo));
 
         let mut new_key = self.state.keys.zobrist;
-        new_key ^= PIECE_KEYS[src_piece][src];
-        new_key ^= PIECE_KEYS[dst_piece][tgt];
+        new_key ^= PIECE_KEYS[src_piece][src][0][0];
+        new_key ^= PIECE_KEYS[dst_piece][tgt][0][0];
 
         if let Some(captured) = captured {
-            new_key ^= PIECE_KEYS[captured][tgt];
+            new_key ^= PIECE_KEYS[captured][tgt][0][0];
         }
 
         new_key ^= SIDE_KEY;
@@ -1631,7 +1637,7 @@ mod tests {
         // indexed by pawn hash.
 
         // this test exists to prevent cosmo from screwing up.
-        let fen2hash = |fen: &str| Board::from_fen(fen).unwrap().state.keys.pawn;
+        let fen2hash = |fen: &str| Board::from_fen(fen).unwrap().state.keys.pawn[0][0];
 
         assert_eq!(
             fen2hash("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"),
@@ -1830,10 +1836,10 @@ mod tests {
         let mut ep_capturable_key = ep_capturable.state.keys.zobrist;
         not_ep_capturable_key ^= SIDE_KEY;
         ep_capturable_key ^= SIDE_KEY;
-        not_ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D7];
-        ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D7];
-        not_ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D5];
-        ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D5];
+        not_ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D7][0][0];
+        ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D7][0][0];
+        not_ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D5][0][0];
+        ep_capturable_key ^= PIECE_KEYS[Piece::BP][Square::D5][0][0];
 
         ep_capturable_key ^= EP_KEYS[Square::D6];
 

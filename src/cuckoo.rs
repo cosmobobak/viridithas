@@ -50,7 +50,8 @@ pub fn init() -> Result<(), std::io::Error> {
                 }
 
                 let mut mv = Some(Move::new(square0, square1));
-                let mut key = PIECE_KEYS[piece][square0] ^ PIECE_KEYS[piece][square1] ^ SIDE_KEY;
+                let mut key =
+                    PIECE_KEYS[piece][square0][0][0] ^ PIECE_KEYS[piece][square1][0][0] ^ SIDE_KEY;
                 let mut slot = h1(key);
                 loop {
                     std::mem::swap(&mut keys[slot], &mut key);

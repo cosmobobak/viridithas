@@ -73,7 +73,7 @@ impl Histories {
         delta: i32,
     ) {
         #[expect(clippy::cast_possible_truncation)]
-        let pawn_index = (ctx.board.state.keys.pawn % HASH_HISTORY_SIZE as u64) as usize;
+        let pawn_index = (ctx.board.state.keys.pawn[0][0] % HASH_HISTORY_SIZE as u64) as usize;
         update_history(&mut self.pawn[pawn_index][moved][to], delta);
     }
 
@@ -212,7 +212,7 @@ impl ThreadData<'_> {
 
         let keys = &self.board.state.keys;
 
-        self.pawn_corrhist.update(us, keys.pawn, bonus);
+        self.pawn_corrhist.update(us, keys.pawn[0][0], bonus);
         self.nonpawn_corrhist[White].update(us, keys.non_pawn[White], bonus);
         self.nonpawn_corrhist[Black].update(us, keys.non_pawn[Black], bonus);
         self.minor_corrhist.update(us, keys.minor, bonus);
@@ -238,7 +238,7 @@ impl ThreadData<'_> {
         let us = self.board.turn();
         let height = self.board.height();
 
-        let pawn = self.pawn_corrhist.get(us, keys.pawn);
+        let pawn = self.pawn_corrhist.get(us, keys.pawn[0][0]);
         let [white, black] = &self.nonpawn_corrhist;
         let white = white.get(us, keys.non_pawn[White]);
         let black = black.get(us, keys.non_pawn[Black]);
@@ -275,7 +275,7 @@ impl ThreadData<'_> {
 fn cont_corrhist_index(ss: &[StackFrame; MAX_DEPTH + 1], height: usize, back: usize) -> u64 {
     let ch1 = ss[height - 1].ch_idx;
     let ch2 = ss[height - back].ch_idx;
-    PIECE_KEYS[ch1.piece][ch1.to] ^ PIECE_KEYS[ch2.piece][ch2.to]
+    PIECE_KEYS[ch1.piece][ch1.to][0][0] ^ PIECE_KEYS[ch2.piece][ch2.to][0][0]
 }
 
 pub fn caphist_piece_type(pos: &Board, mv: Move) -> PieceType {
