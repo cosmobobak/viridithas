@@ -456,7 +456,7 @@ mod simd {
         let rows = bucket.aligned_rows::<ACC_LEN>();
         let s_block;
         let a_block;
-        // SAFETY: the feature indices originate from PsqtFeatureIndex, and so are
+        // SAFETY: the feature indexes originate from PsqtFeatureIndex, and so are
         // in 0..PSQT_FEATURES, which is the number of rows in `bucket`.
         unsafe {
             s_block = rows.get_unchecked(sub.index());
@@ -488,7 +488,7 @@ mod simd {
         let a_block;
         let s_block1;
         let s_block2;
-        // SAFETY: the feature indices originate from PsqtFeatureIndex, and so are
+        // SAFETY: the feature indexes originate from PsqtFeatureIndex, and so are
         // in 0..PSQT_FEATURES, which is the number of rows in `bucket`.
         unsafe {
             a_block = rows.get_unchecked(add.index());
@@ -525,7 +525,7 @@ mod simd {
         let a_block2;
         let s_block1;
         let s_block2;
-        // SAFETY: the feature indices originate from PsqtFeatureIndex, and so are
+        // SAFETY: the feature indexes originate from PsqtFeatureIndex, and so are
         // in 0..PSQT_FEATURES, which is the number of rows in `bucket`.
         unsafe {
             a_block1 = rows.get_unchecked(add1.index());
