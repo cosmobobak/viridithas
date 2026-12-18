@@ -1152,7 +1152,12 @@ impl Board {
     }
 
     pub fn key_after_null_move(&self) -> u64 {
-        self.state.keys.zobrist ^ SIDE_KEY
+        let mut key = self.state.keys.zobrist ^ SIDE_KEY;
+        if let Some(ep_sq) = self.state.ep_square {
+            key ^= EP_KEYS[ep_sq];
+        }
+        // NOTE: Probably nullmoves *should* increment hmc by one, but w/e.
+        key ^ HM_CLOCK_KEYS[self.state.fifty_move_counter as usize]
     }
 
     /// Parses a move in the UCI format and returns a move or a reason why it couldn't be parsed.

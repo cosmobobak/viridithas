@@ -493,10 +493,9 @@ fn dyn_max_depth(t: &ThreadData<'_>) -> usize {
 
 /// Give a legal default move in the case where we don't have enough time to search.
 fn default_move(t: &ThreadData) -> Move {
-    let tt_move = t
-        .cache
-        .probe_move(t.board.state.keys.zobrist)
-        .and_then(|e| e.0);
+    let key = t.board.state.keys.zobrist ^ HM_CLOCK_KEYS[t.board.state.fifty_move_counter as usize];
+
+    let tt_move = t.cache.probe_move(key).and_then(|e| e.0);
 
     let mut mp = MovePicker::new(tt_move, t.killer_move_table[t.board.height()], 0);
 
@@ -797,6 +796,8 @@ pub fn alpha_beta<NT: NodeType>(
     let in_check = t.board.in_check();
     let clock = t.board.fifty_move_counter();
 
+    let excluded = t.ss[height].excluded;
+
     if !NT::ROOT {
         // check draw
         if t.board.is_draw() {
@@ -822,7 +823,7 @@ pub fn alpha_beta<NT: NodeType>(
 
         // upcoming repetition detection
         if alpha < 0 && t.board.upcoming_repetition(height) {
-            if !in_check {
+            if excluded.is_none() && !in_check {
                 let raw_eval = evaluate(t, t.info.nodes.get_local());
                 let fresh_eval = adj_shuffle(t, raw_eval, clock, t.correction());
                 if fresh_eval < 0 {
@@ -837,7 +838,6 @@ pub fn alpha_beta<NT: NodeType>(
         }
     }
 
-    let excluded = t.ss[height].excluded;
     let cached = if excluded.is_none()
         && let Some(hit) = t.cache.probe(key, height, clock)
     {
@@ -1030,6 +1030,7 @@ pub fn alpha_beta<NT: NodeType>(
         && ss_prev.static_eval != VALUE_NONE
         && static_eval != VALUE_NONE
         && !ss_prev.searching_tactical
+        && excluded.is_none()
     {
         let improvement = -(ss_prev.static_eval + static_eval) + t.info.conf.eval_policy_offset;
         let delta = i32::clamp(
@@ -1685,6 +1686,7 @@ pub fn alpha_beta<NT: NodeType>(
         && (!quiets_tried.is_empty() || depth > 3)
         && let Some(mov) = ss_prev.searching
         && !ss_prev.searching_tactical
+        && excluded.is_none()
     {
         // the current node has failed low. this means that the inbound edge to this node
         // will fail high, so we can give a bonus to that edge.
