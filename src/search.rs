@@ -1144,6 +1144,8 @@ pub fn alpha_beta<NT: NodeType>(
                 piece: Piece::new(t.board.turn(), PieceType::Pawn),
                 to: Square::A1,
             };
+            // TODO: This could equal some pre-quantisation `r`.
+            t.ss[height].reduction = 0;
             t.board.make_nullmove();
             let null_score = -alpha_beta::<OffPV>(t, nm_depth, -beta, -beta + 1, false);
             t.board.unmake_nullmove();
@@ -1247,6 +1249,8 @@ pub fn alpha_beta<NT: NodeType>(
                     break 'probe None;
                 }
                 // reduced search: if it’s enough, cut.
+                // TODO: This could equal some pre-quantisation value of ada-reduction
+                t.ss[height].reduction = 0;
                 let value = -alpha_beta::<OffPV>(t, ada_depth, -ada_beta, -ada_beta + 1, false);
                 if value >= ada_beta {
                     break 'probe Some((value, ada_depth, ada_beta));
@@ -1256,6 +1260,8 @@ pub fn alpha_beta<NT: NodeType>(
                 if ada_depth == base_depth {
                     break 'probe None;
                 }
+                // TODO: This could equal some pre-quantisation value of pc-reduction
+                t.ss[height].reduction = 0;
                 let value = -alpha_beta::<OffPV>(t, base_depth, -pc_beta, -pc_beta + 1, false);
                 if value >= pc_beta {
                     break 'probe Some((value, base_depth, pc_beta));
@@ -1514,6 +1520,7 @@ pub fn alpha_beta<NT: NodeType>(
         if moves_made == 1 {
             // first move (presumably the PV-move)
             let new_depth = depth + extension - 1;
+            t.ss[height].reduction = 1024;
             score = -alpha_beta::<NT::Next>(t, new_depth, -beta, -alpha, !NT::PV && !cut_node);
         } else {
             if NT::PV {
