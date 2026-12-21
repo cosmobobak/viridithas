@@ -1024,15 +1024,19 @@ pub fn alpha_beta<NT: NodeType>(
         }
     });
 
+    let inbound_quiet =
+        t.ss.get(height.wrapping_sub(1))
+            .filter(|ss_prev| !ss_prev.searching_tactical)
+            .and_then(|ss_prev| ss_prev.searching);
+
     // value-difference based policy update.
-    if let Some(ss_prev) = t.ss.get(height.wrapping_sub(1))
-        && let Some(mov) = ss_prev.searching
-        && ss_prev.static_eval != VALUE_NONE
-        && static_eval != VALUE_NONE
-        && !ss_prev.searching_tactical
+    if let Some(mov) = inbound_quiet
         && excluded.is_none()
+        && t.ss[height - 1].static_eval != VALUE_NONE
+        && static_eval != VALUE_NONE
     {
-        let improvement = -(ss_prev.static_eval + static_eval) + t.info.conf.eval_policy_offset;
+        let improvement =
+            -(t.ss[height - 1].static_eval + static_eval) + t.info.conf.eval_policy_offset;
         let delta = i32::clamp(
             improvement * t.info.conf.eval_policy_improvement_scale / 32,
             -t.info.conf.eval_policy_update_max,
@@ -1343,6 +1347,15 @@ pub fn alpha_beta<NT: NodeType>(
         t.ss[height].excluded = Some(tt_move);
         let value = alpha_beta::<OffPV>(t, r_depth, r_beta - 1, r_beta, cut_node);
         t.ss[height].excluded = None;
+
+        if value < r_beta
+            && let Some(mov) = inbound_quiet
+            && (t.ss[height].tried_quiets || r_depth > 3)
+            && !t.info.stopped()
+        {
+            let delta = history_bonus(&t.info.conf.main_history, r_depth);
+            t.histories.update_inbound_edge(&t.board, mov, delta);
+        }
 
         if value == VALUE_NONE {
             sext = 1; // extend if there's only one legal move.
@@ -1681,17 +1694,19 @@ pub fn alpha_beta<NT: NodeType>(
             .update_tactical_history(history::ctx!(t), &tacticals_tried, best_move, depth);
     }
 
-    if let Some(ss_prev) = t.ss.get(height.wrapping_sub(1))
+    if let Some(mov) = inbound_quiet
         && flag == Bound::Upper
         && (!quiets_tried.is_empty() || depth > 3)
-        && let Some(mov) = ss_prev.searching
-        && !ss_prev.searching_tactical
         && excluded.is_none()
     {
         // the current node has failed low. this means that the inbound edge to this node
         // will fail high, so we can give a bonus to that edge.
         let delta = history_bonus(&t.info.conf.main_history, depth);
         t.histories.update_inbound_edge(&t.board, mov, delta);
+    }
+
+    if excluded.is_some() {
+        t.ss[height].tried_quiets = !quiets_tried.is_empty();
     }
 
     if excluded.is_none() {
