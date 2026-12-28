@@ -493,10 +493,9 @@ fn dyn_max_depth(t: &ThreadData<'_>) -> usize {
 
 /// Give a legal default move in the case where we don't have enough time to search.
 fn default_move(t: &ThreadData) -> Move {
-    let tt_move = t
-        .cache
-        .probe_move(t.board.state.keys.zobrist)
-        .and_then(|e| e.0);
+    let key = t.board.state.keys.zobrist ^ HM_CLOCK_KEYS[t.board.state.fifty_move_counter as usize];
+
+    let tt_move = t.cache.probe_move(key).and_then(|e| e.0);
 
     let mut mp = MovePicker::new(tt_move, t.killer_move_table[t.board.height()], 0);
 
@@ -797,6 +796,8 @@ pub fn alpha_beta<NT: NodeType>(
     let in_check = t.board.in_check();
     let clock = t.board.fifty_move_counter();
 
+    let excluded = t.ss[height].excluded;
+
     if !NT::ROOT {
         // check draw
         if t.board.is_draw() {
@@ -822,7 +823,7 @@ pub fn alpha_beta<NT: NodeType>(
 
         // upcoming repetition detection
         if alpha < 0 && t.board.upcoming_repetition(height) {
-            if !in_check {
+            if excluded.is_none() && !in_check {
                 let raw_eval = evaluate(t, t.info.nodes.get_local());
                 let fresh_eval = adj_shuffle(t, raw_eval, clock, t.correction());
                 if fresh_eval < 0 {
@@ -837,7 +838,6 @@ pub fn alpha_beta<NT: NodeType>(
         }
     }
 
-    let excluded = t.ss[height].excluded;
     let cached = if excluded.is_none()
         && let Some(hit) = t.cache.probe(key, height, clock)
     {
@@ -1024,14 +1024,19 @@ pub fn alpha_beta<NT: NodeType>(
         }
     });
 
+    let inbound_quiet =
+        t.ss.get(height.wrapping_sub(1))
+            .filter(|ss_prev| !ss_prev.searching_tactical)
+            .and_then(|ss_prev| ss_prev.searching);
+
     // value-difference based policy update.
-    if let Some(ss_prev) = t.ss.get(height.wrapping_sub(1))
-        && let Some(mov) = ss_prev.searching
-        && ss_prev.static_eval != VALUE_NONE
+    if let Some(mov) = inbound_quiet
+        && excluded.is_none()
+        && t.ss[height - 1].static_eval != VALUE_NONE
         && static_eval != VALUE_NONE
-        && !ss_prev.searching_tactical
     {
-        let improvement = -(ss_prev.static_eval + static_eval) + t.info.conf.eval_policy_offset;
+        let improvement =
+            -(t.ss[height - 1].static_eval + static_eval) + t.info.conf.eval_policy_offset;
         let delta = i32::clamp(
             improvement * t.info.conf.eval_policy_improvement_scale / 32,
             -t.info.conf.eval_policy_update_max,
@@ -1144,6 +1149,8 @@ pub fn alpha_beta<NT: NodeType>(
                 piece: Piece::new(t.board.turn(), PieceType::Pawn),
                 to: Square::A1,
             };
+            // TODO: This could equal some pre-quantisation `r`.
+            t.ss[height].reduction = 0;
             t.board.make_nullmove();
             let null_score = -alpha_beta::<OffPV>(t, nm_depth, -beta, -beta + 1, false);
             t.board.unmake_nullmove();
@@ -1247,6 +1254,8 @@ pub fn alpha_beta<NT: NodeType>(
                     break 'probe None;
                 }
                 // reduced search: if it’s enough, cut.
+                // TODO: This could equal some pre-quantisation value of ada-reduction
+                t.ss[height].reduction = 0;
                 let value = -alpha_beta::<OffPV>(t, ada_depth, -ada_beta, -ada_beta + 1, false);
                 if value >= ada_beta {
                     break 'probe Some((value, ada_depth, ada_beta));
@@ -1256,6 +1265,8 @@ pub fn alpha_beta<NT: NodeType>(
                 if ada_depth == base_depth {
                     break 'probe None;
                 }
+                // TODO: This could equal some pre-quantisation value of pc-reduction
+                t.ss[height].reduction = 0;
                 let value = -alpha_beta::<OffPV>(t, base_depth, -pc_beta, -pc_beta + 1, false);
                 if value >= pc_beta {
                     break 'probe Some((value, base_depth, pc_beta));
@@ -1336,6 +1347,15 @@ pub fn alpha_beta<NT: NodeType>(
         t.ss[height].excluded = Some(tt_move);
         let value = alpha_beta::<OffPV>(t, r_depth, r_beta - 1, r_beta, cut_node);
         t.ss[height].excluded = None;
+
+        if value < r_beta
+            && let Some(mov) = inbound_quiet
+            && (t.ss[height].tried_quiets || r_depth > 3)
+            && !t.info.stopped()
+        {
+            let delta = history_bonus(&t.info.conf.main_history, r_depth);
+            t.histories.update_inbound_edge(&t.board, mov, delta);
+        }
 
         if value == VALUE_NONE {
             sext = 1; // extend if there's only one legal move.
@@ -1514,6 +1534,7 @@ pub fn alpha_beta<NT: NodeType>(
         if moves_made == 1 {
             // first move (presumably the PV-move)
             let new_depth = depth + extension - 1;
+            t.ss[height].reduction = 1024;
             score = -alpha_beta::<NT::Next>(t, new_depth, -beta, -alpha, !NT::PV && !cut_node);
         } else {
             if NT::PV {
@@ -1673,16 +1694,19 @@ pub fn alpha_beta<NT: NodeType>(
             .update_tactical_history(history::ctx!(t), &tacticals_tried, best_move, depth);
     }
 
-    if let Some(ss_prev) = t.ss.get(height.wrapping_sub(1))
+    if let Some(mov) = inbound_quiet
         && flag == Bound::Upper
         && (!quiets_tried.is_empty() || depth > 3)
-        && let Some(mov) = ss_prev.searching
-        && !ss_prev.searching_tactical
+        && excluded.is_none()
     {
         // the current node has failed low. this means that the inbound edge to this node
         // will fail high, so we can give a bonus to that edge.
         let delta = history_bonus(&t.info.conf.main_history, depth);
         t.histories.update_inbound_edge(&t.board, mov, delta);
+    }
+
+    if excluded.is_some() {
+        t.ss[height].tried_quiets = !quiets_tried.is_empty();
     }
 
     if excluded.is_none() {
@@ -1842,7 +1866,7 @@ pub fn static_exchange_eval(board: &Board, conf: &Config, m: Move, threshold: i3
     // occupied starts with the position after the move `m` is made.
     let mut occupied = (bbs.occupied() ^ from.as_set()) | to.as_set();
     if m.is_ep() {
-        occupied ^= board.ep_sq().unwrap().as_set();
+        occupied ^= Square::from_rank_file(from.rank(), to.file()).as_set();
     }
 
     // after the move, it's the opponent's turn.

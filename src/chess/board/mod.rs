@@ -87,6 +87,7 @@ impl Board {
         out
     }
 
+    #[cfg(any(feature = "datagen", feature = "syzygy"))]
     pub const fn ep_sq(&self) -> Option<Square> {
         self.state.ep_square
     }
@@ -1151,7 +1152,12 @@ impl Board {
     }
 
     pub fn key_after_null_move(&self) -> u64 {
-        self.state.keys.zobrist ^ SIDE_KEY
+        let mut key = self.state.keys.zobrist ^ SIDE_KEY;
+        if let Some(ep_sq) = self.state.ep_square {
+            key ^= EP_KEYS[ep_sq];
+        }
+        // NOTE: Probably nullmoves *should* increment hmc by one, but w/e.
+        key ^ HM_CLOCK_KEYS[self.state.fifty_move_counter as usize]
     }
 
     /// Parses a move in the UCI format and returns a move or a reason why it couldn't be parsed.
@@ -1267,8 +1273,8 @@ impl Board {
             .step_by(2)
         {
             if u.keys.zobrist == self.state.keys.zobrist {
-                // in-tree, can twofold:
-                if dist_back < self.height {
+                // hypothetical, can twofold
+                if dist_back + 1 < self.height {
                     return true;
                 }
                 // partially materialised, proper threefold:
@@ -1282,8 +1288,25 @@ impl Board {
     }
 
     /// Should we consider the current position a draw?
+    ///
+    /// Notably, this returns false for stalemate positions.
+    /// It is left up to the interpretation of the reader as
+    /// to whether this is a deliberately inflammatory take,
+    /// or merely due to technical circumstance.
     pub fn is_draw(&self) -> bool {
-        (self.state.fifty_move_counter >= 100 || self.is_repetition()) && self.height != 0
+        if self.height == 0 {
+            return false;
+        }
+        if self.state.fifty_move_counter >= 100 {
+            if !self.in_check() {
+                return true;
+            }
+            // make sure we aren’t being mated:
+            let mut moves = MoveList::new();
+            self.generate_moves(&mut moves);
+            return moves.iter_moves().any(|&m| self.is_legal(m));
+        }
+        self.is_repetition()
     }
 
     pub fn pv_san(&self, pv: &PVariation) -> Result<String, fmt::Error> {
@@ -1404,8 +1427,8 @@ impl Board {
                 Some(self.side)
             );
 
-            // in-tree twofold
-            if i <= ply {
+            // twofold for unmaterialised positions
+            if i < ply {
                 return true;
             }
 
@@ -1841,12 +1864,12 @@ mod tests {
         let illegal =
             Board::from_fen("rnbq1bnr/p1ppkppp/8/4p3/1pP5/BP3PP1/P2PP2P/RN1QKBNR b KQ c3 0 5")
                 .unwrap();
-        assert!(illegal.ep_sq().is_none());
+        assert!(illegal.state.ep_square.is_none());
 
         let legal =
             Board::from_fen("r1bqkbnr/pppp1p1p/2n5/4pPp1/4P3/8/PPPP2PP/RNBQKBNR w KQkq g6 0 4")
                 .unwrap();
-        assert_eq!(legal.ep_sq(), Some(Square::G6));
+        assert_eq!(legal.state.ep_square, Some(Square::G6));
     }
 
     #[test]
@@ -1872,6 +1895,21 @@ mod tests {
     }
 
     #[test]
+    fn fifty_move_mate() {
+        // Qg7#
+        let mut board = Board::from_fen("7k/5Q2/6K1/8/8/8/8/8 w - - 99 80").unwrap();
+        board.make_move_simple(Move::new(Square::F7, Square::G7));
+        assert_eq!(board.fifty_move_counter(), 100);
+        assert!(!board.is_draw());
+
+        let mut board = Board::from_fen("7k/5Q2/8/6K1/8/8/8/8 w - - 99 80").unwrap();
+        board.make_move_simple(Move::new(Square::F7, Square::F8));
+        assert_eq!(board.fifty_move_counter(), 100);
+        assert!(board.in_check());
+        assert!(board.is_draw());
+    }
+
+    #[test]
     fn upcoming_repetition_simple() {
         let mut board = Board::from_fen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1").unwrap();
         for (from, to) in [
@@ -1883,8 +1921,11 @@ mod tests {
         ] {
             board.make_move_simple(Move::new(from, to));
         }
+
         // rook is back on a1 and we could repeat with e7e8
-        assert!(board.upcoming_repetition(5));
+        assert!(board.upcoming_repetition(6));
+
+        assert!(!board.upcoming_repetition(5));
         assert!(!board.upcoming_repetition(4));
     }
 
@@ -1901,9 +1942,10 @@ mod tests {
         }
         // If we include the root in the tree window,
         // Nb8 gets us a valid twofold.
-        assert!(board.upcoming_repetition(3));
+        assert!(board.upcoming_repetition(4));
         // If we don’t, then it’s not valid, as out-of-tree
         // repetitions must be threefolds.
+        assert!(!board.upcoming_repetition(3));
         assert!(!board.upcoming_repetition(2));
 
         // Shuffle some more, s.t. the move *would* be
