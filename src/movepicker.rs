@@ -281,7 +281,6 @@ impl MovePicker {
             | board.state.bbs.pieces[PieceType::Knight])
             & them;
         let their_pawns = board.state.bbs.pieces[PieceType::Pawn] & them;
-        let unpin = board.state.pin_rays[turn];
 
         for m in ms {
             let from = m.mov.from();
@@ -306,11 +305,6 @@ impl MovePicker {
                 && static_exchange_eval(board, conf, m.mov, -conf.quiet_check_see_margin)
             {
                 score += 10_000;
-            }
-
-            // bonus for moves that unpin a piece via interposition
-            if unpin.contains_square(to) && !unpin.contains_square(from) {
-                score += 5_000;
             }
 
             match piece.piece_type() {

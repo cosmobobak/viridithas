@@ -14,7 +14,7 @@ use crate::{
     chess::{
         board::{
             Board,
-            movegen::{self, MAX_POSITION_MOVES, RAY_FULL},
+            movegen::{self, MAX_POSITION_MOVES, RAY_BETWEEN, RAY_FULL},
         },
         chessmove::Move,
         piece::{Colour, Piece, PieceType},
@@ -1878,20 +1878,25 @@ pub fn static_exchange_eval(board: &Board, conf: &Config, m: Move, threshold: i3
     let white_king = kings & white;
     let black_king = kings & black;
 
-    let white_pinned = (white ^ white_king) & board.state.pin_rays[Colour::White];
-    let black_pinned = (black ^ black_king) & board.state.pin_rays[Colour::Black];
+    let king_sqs = [white_king.first().unwrap(), black_king.first().unwrap()];
 
-    let white_king_ray = RAY_FULL[to][white_king.first().unwrap()];
-    let black_king_ray = RAY_FULL[to][black_king.first().unwrap()];
+    let pinners = [
+        board.state.pin_rays[Colour::White] & black,
+        board.state.pin_rays[Colour::Black] & white,
+    ];
 
-    let allowed = !(white_pinned | black_pinned)
-        | (white_pinned & white_king_ray)
-        | (black_pinned & black_king_ray);
-
-    let mut attackers = bbs.all_attackers_to_sq(to, occupied) & allowed;
+    let mut attackers = bbs.all_attackers_to_sq(to, occupied);
 
     loop {
-        let my_attackers = attackers & bbs.colours[colour];
+        // recalculate pinners fresh each iteration:
+        let king = king_sqs[colour];
+        let mut pinned = SquareSet::EMPTY;
+        for pinner in pinners[colour] & occupied {
+            pinned |= RAY_BETWEEN[king][pinner];
+        }
+        pinned &= !RAY_FULL[to][king];
+
+        let my_attackers = attackers & bbs.colours[colour] & !pinned;
         if my_attackers == SquareSet::EMPTY {
             break;
         }
