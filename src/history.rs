@@ -210,22 +210,25 @@ impl ThreadData<'_> {
             CORRECTION_HISTORY_MAX / 4,
         );
 
+        let conf = &self.info.conf;
         let keys = &self.board.state.keys;
 
-        self.pawn_corrhist.update(us, keys.pawn, bonus);
-        self.nonpawn_corrhist[White].update(us, keys.non_pawn[White], bonus);
-        self.nonpawn_corrhist[Black].update(us, keys.non_pawn[Black], bonus);
-        self.minor_corrhist.update(us, keys.minor, bonus);
-        self.major_corrhist.update(us, keys.major, bonus);
+        self.pawn_corrhist.update(conf, us, keys.pawn, bonus, diff);
+        self.nonpawn_corrhist[White].update(conf, us, keys.non_pawn[White], bonus, diff);
+        self.nonpawn_corrhist[Black].update(conf, us, keys.non_pawn[Black], bonus, diff);
+        self.minor_corrhist
+            .update(conf, us, keys.minor, bonus, diff);
+        self.major_corrhist
+            .update(conf, us, keys.major, bonus, diff);
 
         if height >= 2 {
             let index = cont_corrhist_index(&self.ss, height, 2);
-            self.cont_corrhist.update(us, index, bonus);
+            self.cont_corrhist.update(conf, us, index, bonus, diff);
         }
 
         if height >= 4 {
             let index = cont_corrhist_index(&self.ss, height, 4);
-            self.cont_corrhist.update(us, index, bonus);
+            self.cont_corrhist.update(conf, us, index, bonus, diff);
         }
     }
 

@@ -2,7 +2,10 @@
 
 use std::ops::{Deref, DerefMut};
 
-use crate::{chess::piece::Colour, search::parameters::HistoryConfig};
+use crate::{
+    chess::piece::Colour,
+    search::parameters::{Config, HistoryConfig},
+};
 
 #[inline]
 pub fn history_bonus(conf: &HistoryConfig, depth: i32) -> i32 {
@@ -26,6 +29,8 @@ pub fn history_delta(conf: &HistoryConfig, depth: i32, good: bool) -> i32 {
 pub const MAX_HISTORY: i32 = i16::MAX as i32 / 2;
 pub const CORRECTION_HISTORY_SIZE: usize = 16_384;
 pub const CORRECTION_HISTORY_MAX: i32 = 1024;
+pub const CORRECTION_ERROR_MAX: i32 = 400;
+pub const CORRECTION_ERROR_UNIT: i32 = 16;
 pub const HASH_HISTORY_SIZE: usize = 1024;
 
 #[inline]
@@ -275,16 +280,42 @@ impl DerefMut for HashHistoryTable {
     }
 }
 
-#[repr(transparent)]
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct CorrectionState {
+    value: i16,
+    error: i16,
+}
+
+impl CorrectionState {
+    #![allow(clippy::cast_possible_truncation)]
+
+    fn update(&mut self, bonus: i32, error: i32) {
+        const { assert!((CORRECTION_ERROR_MAX + 1) * CORRECTION_ERROR_UNIT <= i16::MAX as i32) }
+        update_correction(&mut self.value, bonus);
+        let abs_err = error.abs().min(CORRECTION_ERROR_MAX);
+        self.error += (abs_err - i32::from(self.error) / CORRECTION_ERROR_UNIT) as i16;
+    }
+
+    fn correction(self, scale: i32, offset: i32) -> i16 {
+        let error = i32::from(self.error) / CORRECTION_ERROR_UNIT;
+        let weighted = i32::from(self.value) * scale / (offset + error);
+        weighted.clamp(-i32::from(i16::MAX), i32::from(i16::MAX)) as i16
+    }
+}
+
+#[repr(C)]
 pub struct CorrectionHistoryTable {
+    // TODO: Figure out if it’s faster to just ditch this and recompute on probe.
     table: [[i16; 2]; CORRECTION_HISTORY_SIZE],
+    state: [[CorrectionState; 2]; CORRECTION_HISTORY_SIZE],
 }
 
 impl CorrectionHistoryTable {
     pub fn boxed() -> Box<Self> {
         #![allow(clippy::cast_ptr_alignment)]
         // SAFETY: we're allocating a zeroed block of memory, and then casting it to a Box<Self>
-        // this is fine! because [[HistoryTable; 64]; 12] is just a bunch of i16s
+        // this is fine! because a CorrectionHistoryTable is just a bunch of i16s
         // at base, which are fine to zero-out.
         unsafe {
             let layout = std::alloc::Layout::new::<Self>();
@@ -298,6 +329,9 @@ impl CorrectionHistoryTable {
 
     pub fn clear(&mut self) {
         self.table.as_flattened_mut().fill(0);
+        self.state
+            .as_flattened_mut()
+            .fill(CorrectionState::default());
     }
 
     /// Use the top bit to construct a sign.
@@ -314,9 +348,12 @@ impl CorrectionHistoryTable {
     }
 
     #[expect(clippy::cast_possible_truncation)]
-    pub fn update(&mut self, side: Colour, key: u64, bonus: i32) {
-        let entry = &mut self.table[(key % CORRECTION_HISTORY_SIZE as u64) as usize][side];
-        update_correction(entry, bonus * Self::sign(key) as i32);
+    pub fn update(&mut self, conf: &Config, side: Colour, key: u64, bonus: i32, error: i32) {
+        let index = (key % CORRECTION_HISTORY_SIZE as u64) as usize;
+        let state = &mut self.state[index][side];
+        state.update(bonus * Self::sign(key) as i32, error);
+        self.table[index][side] =
+            state.correction(conf.corrhist_error_scale, conf.corrhist_error_offset);
     }
 }
 
