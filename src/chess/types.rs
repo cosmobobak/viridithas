@@ -10,7 +10,7 @@ use std::{
 use crate::{
     chess::{
         piece::{Colour, Piece, PieceType},
-        piecelayout::{PieceLayout, Threats},
+        piecelayout::{PieceLayout, Pins, Threats},
         squareset::SquareSet,
     },
     lookups::{CASTLE_KEYS, EP_KEYS, PIECE_KEYS, SIDE_KEY},
@@ -464,7 +464,7 @@ pub struct State {
     /// The square-sets of all the pieces on the board.
     pub bbs: PieceLayout,
     /// Pieces that cannot be moved without the king being checked.
-    pub pinned: [SquareSet; 2],
+    pub pins: [Pins; 2],
     /// An array to accelerate `Board::piece_at()`.
     pub mailbox: [Option<Piece>; 64],
     /// Zobrist hashes.
@@ -481,7 +481,7 @@ impl Default for State {
             plies_from_null: 0,
             threats: Threats::default(),
             bbs: PieceLayout::default(),
-            pinned: <[SquareSet; 2]>::default(),
+            pins: <[Pins; 2]>::default(),
             keys: Keys::default(),
         }
     }

@@ -4,8 +4,8 @@ use std::fmt::Display;
 
 use crate::chess::{
     board::movegen::{
-        self, RAY_BETWEEN, diag_attacks, king_attacks, knight_attacks, orth_attacks, pawn_attacks,
-        pawn_attacks_by,
+        self, RAY_INTERSECTING, diag_attacks, king_attacks, knight_attacks, orth_attacks,
+        pawn_attacks, pawn_attacks_by,
     },
     piece::{Black, Col, Colour, Piece, PieceType, White},
     squareset::SquareSet,
@@ -235,14 +235,15 @@ impl PieceLayout {
         king_bb.first().unwrap()
     }
 
-    pub fn generate_pinned(&self, side: Colour) -> SquareSet {
+    pub fn generate_pins(&self, side: Colour) -> Pins {
         use PieceType::{Bishop, Queen, Rook};
 
         let mut pinned = SquareSet::EMPTY;
+        let mut unpin_targets = SquareSet::EMPTY;
 
         let king = self.king_sq(side);
 
-        let us = self.colours[side];
+        let us = self.colours[side] ^ king.as_set(); // removing king so we can use RAY_INTERSECTING
         let them = self.colours[!side];
 
         let their_diags = (self.pieces[Queen] | self.pieces[Bishop]) & them;
@@ -252,13 +253,20 @@ impl PieceLayout {
             diag_attacks(king, them) & their_diags | orth_attacks(king, them) & their_orthos;
 
         for potential_attacker in potential_attackers {
-            let maybe_pinned = us & RAY_BETWEEN[king][potential_attacker];
+            let ray = RAY_INTERSECTING[king][potential_attacker];
+            let maybe_pinned = us & ray;
             if maybe_pinned.one() {
                 pinned |= maybe_pinned;
+                // constructing a squareset onto which
+                // one may move in order to unpin a piece.
+                unpin_targets |= ray;
             }
         }
 
-        pinned
+        Pins {
+            pinned,
+            unpin_targets,
+        }
     }
 
     pub fn generate_threats(&self, side: Colour) -> Threats {
@@ -339,6 +347,13 @@ pub struct Threats {
     pub leq_rook: SquareSet,
     pub checkers: SquareSet,
     pub tellers: [SquareSet; 6],
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct Pins {
+    // TODO: obviate
+    pub pinned: SquareSet,
+    pub unpin_targets: SquareSet,
 }
 
 impl Display for PieceLayout {
