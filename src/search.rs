@@ -1872,12 +1872,14 @@ pub fn static_exchange_eval(board: &Board, conf: &Config, m: Move, threshold: i3
     // after the move, it's the opponent's turn.
     let mut colour = !board.turn();
 
-    let white_pinned = board.state.pins[Colour::White].pinned;
-    let black_pinned = board.state.pins[Colour::Black].pinned;
-
     let kings = bbs.pieces[PieceType::King];
-    let white_king = kings & bbs.colours[Colour::White];
-    let black_king = kings & bbs.colours[Colour::Black];
+    let white = bbs.colours[Colour::White];
+    let black = bbs.colours[Colour::Black];
+    let white_king = kings & white;
+    let black_king = kings & black;
+
+    let white_pinned = (white ^ white_king) & board.state.pin_rays[Colour::White];
+    let black_pinned = (black ^ black_king) & board.state.pin_rays[Colour::Black];
 
     let white_king_ray = RAY_FULL[to][white_king.first().unwrap()];
     let black_king_ray = RAY_FULL[to][black_king.first().unwrap()];

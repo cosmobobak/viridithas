@@ -281,7 +281,7 @@ impl MovePicker {
             | board.state.bbs.pieces[PieceType::Knight])
             & them;
         let their_pawns = board.state.bbs.pieces[PieceType::Pawn] & them;
-        let unpin = board.state.pins[turn].unpin_targets;
+        let unpin = board.state.pin_rays[turn];
 
         for m in ms {
             let from = m.mov.from();

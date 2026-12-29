@@ -235,11 +235,10 @@ impl PieceLayout {
         king_bb.first().unwrap()
     }
 
-    pub fn generate_pins(&self, side: Colour) -> Pins {
+    pub fn generate_pin_rays(&self, side: Colour) -> SquareSet {
         use PieceType::{Bishop, Queen, Rook};
 
-        let mut pinned = SquareSet::EMPTY;
-        let mut unpin_targets = SquareSet::EMPTY;
+        let mut pin_rays = SquareSet::EMPTY;
 
         let king = self.king_sq(side);
 
@@ -254,19 +253,12 @@ impl PieceLayout {
 
         for potential_attacker in potential_attackers {
             let ray = RAY_INTERSECTING[king][potential_attacker];
-            let maybe_pinned = us & ray;
-            if maybe_pinned.one() {
-                pinned |= maybe_pinned;
-                // constructing a squareset onto which
-                // one may move in order to unpin a piece.
-                unpin_targets |= ray;
+            if (us & ray).one() {
+                pin_rays |= ray;
             }
         }
 
-        Pins {
-            pinned,
-            unpin_targets,
-        }
+        pin_rays
     }
 
     pub fn generate_threats(&self, side: Colour) -> Threats {
@@ -347,13 +339,6 @@ pub struct Threats {
     pub leq_rook: SquareSet,
     pub checkers: SquareSet,
     pub tellers: [SquareSet; 6],
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
-pub struct Pins {
-    // TODO: obviate
-    pub pinned: SquareSet,
-    pub unpin_targets: SquareSet,
 }
 
 impl Display for PieceLayout {
