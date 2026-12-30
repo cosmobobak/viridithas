@@ -226,9 +226,9 @@ impl Board {
         );
         self.state.keys = self.state.generate_pos_keys(self.side);
         self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pinned = [
-            self.state.bbs.generate_pinned(Colour::White),
-            self.state.bbs.generate_pinned(Colour::Black),
+        self.state.pin_rays = [
+            self.state.bbs.generate_pin_rays(Colour::White),
+            self.state.bbs.generate_pin_rays(Colour::Black),
         ];
     }
 
@@ -284,9 +284,9 @@ impl Board {
         );
         self.state.keys = self.state.generate_pos_keys(self.side);
         self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pinned = [
-            self.state.bbs.generate_pinned(Colour::White),
-            self.state.bbs.generate_pinned(Colour::Black),
+        self.state.pin_rays = [
+            self.state.bbs.generate_pin_rays(Colour::White),
+            self.state.bbs.generate_pin_rays(Colour::Black),
         ];
     }
 
@@ -387,9 +387,9 @@ impl Board {
         // generate derived state
         self.state.keys = self.state.generate_pos_keys(self.side);
         self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pinned = [
-            self.state.bbs.generate_pinned(Colour::White),
-            self.state.bbs.generate_pinned(Colour::Black),
+        self.state.pin_rays = [
+            self.state.bbs.generate_pin_rays(Colour::White),
+            self.state.bbs.generate_pin_rays(Colour::Black),
         ];
 
         // clear illegal en-passant squares:
@@ -440,9 +440,9 @@ impl Board {
 
         self.state.keys = self.state.generate_pos_keys(self.side);
         self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pinned = [
-            self.state.bbs.generate_pinned(Colour::White),
-            self.state.bbs.generate_pinned(Colour::Black),
+        self.state.pin_rays = [
+            self.state.bbs.generate_pin_rays(Colour::White),
+            self.state.bbs.generate_pin_rays(Colour::Black),
         ];
     }
 
@@ -679,7 +679,7 @@ impl Board {
             let king_to = m.history_to_square();
             // TODO: determine necessity of first conditional component
             return !(self.state.threats.all.contains_square(king_to)
-                || self.rules == Rules::Chess960 && self.state.pinned[turn].contains_square(to));
+                || self.rules == Rules::Chess960 && self.state.pin_rays[turn].contains_square(to));
         } else if m.is_ep() {
             let rank = to.rank();
             let file = to.file();
@@ -721,7 +721,7 @@ impl Board {
         // if your piece is pinned, you can only
         // move it along the direction that it is
         // pinned in.
-        if self.state.pinned[turn].contains_square(from)
+        if self.state.pin_rays[turn].contains_square(from)
             && !RAY_FULL[from][to].contains_square(king)
         {
             return false;
@@ -997,9 +997,9 @@ impl Board {
         self.height += 1;
 
         self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pinned = [
-            self.state.bbs.generate_pinned(Colour::White),
-            self.state.bbs.generate_pinned(Colour::Black),
+        self.state.pin_rays = [
+            self.state.bbs.generate_pin_rays(Colour::White),
+            self.state.bbs.generate_pin_rays(Colour::Black),
         ];
 
         #[cfg(debug_assertions)]
@@ -1063,14 +1063,14 @@ impl Board {
             plies_from_null,
             threats,
             keys,
-            pinned,
+            pin_rays,
             ..
         } = self.history.last().expect("No move to unmake!");
 
         self.state.ep_square = *ep_square;
         self.state.plies_from_null = *plies_from_null;
         self.state.threats = *threats;
-        self.state.pinned = *pinned;
+        self.state.pin_rays = *pin_rays;
         self.state.keys.zobrist = keys.zobrist;
 
         self.history.pop();

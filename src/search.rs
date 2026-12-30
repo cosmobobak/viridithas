@@ -14,7 +14,7 @@ use crate::{
     chess::{
         board::{
             Board,
-            movegen::{self, MAX_POSITION_MOVES, RAY_FULL},
+            movegen::{self, MAX_POSITION_MOVES, RAY_BETWEEN, RAY_FULL},
         },
         chessmove::Move,
         piece::{Colour, Piece, PieceType},
@@ -1872,24 +1872,31 @@ pub fn static_exchange_eval(board: &Board, conf: &Config, m: Move, threshold: i3
     // after the move, it's the opponent's turn.
     let mut colour = !board.turn();
 
-    let white_pinned = board.state.pinned[Colour::White];
-    let black_pinned = board.state.pinned[Colour::Black];
-
     let kings = bbs.pieces[PieceType::King];
-    let white_king = kings & bbs.colours[Colour::White];
-    let black_king = kings & bbs.colours[Colour::Black];
+    let white = bbs.colours[Colour::White];
+    let black = bbs.colours[Colour::Black];
+    let white_king = kings & white;
+    let black_king = kings & black;
 
-    let white_king_ray = RAY_FULL[to][white_king.first().unwrap()];
-    let black_king_ray = RAY_FULL[to][black_king.first().unwrap()];
+    let king_sqs = [white_king.first().unwrap(), black_king.first().unwrap()];
 
-    let allowed = !(white_pinned | black_pinned)
-        | (white_pinned & white_king_ray)
-        | (black_pinned & black_king_ray);
+    let pinners = [
+        board.state.pin_rays[Colour::White] & black,
+        board.state.pin_rays[Colour::Black] & white,
+    ];
 
-    let mut attackers = bbs.all_attackers_to_sq(to, occupied) & allowed;
+    let mut attackers = bbs.all_attackers_to_sq(to, occupied);
 
     loop {
-        let my_attackers = attackers & bbs.colours[colour];
+        // recalculate pinners fresh each iteration:
+        let king = king_sqs[colour];
+        let mut pinned = SquareSet::EMPTY;
+        for pinner in pinners[colour] & occupied {
+            pinned |= RAY_BETWEEN[king][pinner];
+        }
+        pinned &= !RAY_FULL[to][king];
+
+        let my_attackers = attackers & bbs.colours[colour] & !pinned;
         if my_attackers == SquareSet::EMPTY {
             break;
         }

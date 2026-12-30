@@ -300,6 +300,7 @@ impl MovePicker {
             }
             score += i32::from(histories.pawn[pawn_index][piece][to]);
 
+            // bonus for moves that give SEE-positive check
             if board.gives_check(m.mov)
                 && static_exchange_eval(board, conf, m.mov, -conf.quiet_check_see_margin)
             {

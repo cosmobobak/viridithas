@@ -4,8 +4,8 @@ use std::fmt::Display;
 
 use crate::chess::{
     board::movegen::{
-        self, RAY_BETWEEN, diag_attacks, king_attacks, knight_attacks, orth_attacks, pawn_attacks,
-        pawn_attacks_by,
+        self, RAY_INTERSECTING, diag_attacks, king_attacks, knight_attacks, orth_attacks,
+        pawn_attacks, pawn_attacks_by,
     },
     piece::{Black, Col, Colour, Piece, PieceType, White},
     squareset::SquareSet,
@@ -235,14 +235,14 @@ impl PieceLayout {
         king_bb.first().unwrap()
     }
 
-    pub fn generate_pinned(&self, side: Colour) -> SquareSet {
+    pub fn generate_pin_rays(&self, side: Colour) -> SquareSet {
         use PieceType::{Bishop, Queen, Rook};
 
-        let mut pinned = SquareSet::EMPTY;
+        let mut pin_rays = SquareSet::EMPTY;
 
         let king = self.king_sq(side);
 
-        let us = self.colours[side];
+        let us = self.colours[side] ^ king.as_set(); // removing king so we can use RAY_INTERSECTING
         let them = self.colours[!side];
 
         let their_diags = (self.pieces[Queen] | self.pieces[Bishop]) & them;
@@ -252,13 +252,13 @@ impl PieceLayout {
             diag_attacks(king, them) & their_diags | orth_attacks(king, them) & their_orthos;
 
         for potential_attacker in potential_attackers {
-            let maybe_pinned = us & RAY_BETWEEN[king][potential_attacker];
-            if maybe_pinned.one() {
-                pinned |= maybe_pinned;
+            let ray = RAY_INTERSECTING[king][potential_attacker];
+            if (us & ray).one() {
+                pin_rays |= ray;
             }
         }
 
-        pinned
+        pin_rays
     }
 
     pub fn generate_threats(&self, side: Colour) -> Threats {
