@@ -562,9 +562,9 @@ impl Board {
         debug_assert_eq!(our_king.count(), 1);
         let our_king_sq = our_king.first().unwrap();
 
-        if self.state.threats.checkers.count() > 1 {
+        if self.state.meta.checkers.count() > 1 {
             // we're in double-check, so we can only move the king.
-            let moves = king_attacks(our_king_sq) & !self.state.threats.all;
+            let moves = king_attacks(our_king_sq) & !self.state.meta.threats;
             for to in moves & (their_pieces | freespace) {
                 move_list.push(Move::new(our_king_sq, to));
             }
@@ -572,7 +572,7 @@ impl Board {
         }
 
         let valid_target_squares = if self.in_check() {
-            RAY_INTERSECTING[our_king_sq][self.state.threats.checkers.first().unwrap()]
+            RAY_INTERSECTING[our_king_sq][self.state.meta.checkers.first().unwrap()]
         } else {
             SquareSet::FULL
         };
@@ -591,7 +591,7 @@ impl Board {
         }
 
         // kings
-        let moves = king_attacks(our_king_sq) & !self.state.threats.all;
+        let moves = king_attacks(our_king_sq) & !self.state.meta.threats;
         for to in moves & (their_pieces | freespace) {
             move_list.push(Move::new(our_king_sq, to));
         }
@@ -642,9 +642,9 @@ impl Board {
         debug_assert_eq!(our_king.count(), 1);
         let our_king_sq = our_king.first().unwrap();
 
-        if self.state.threats.checkers.count() > 1 {
+        if self.state.meta.checkers.count() > 1 {
             // we're in double-check, so we can only move the king.
-            let moves = king_attacks(our_king_sq) & !self.state.threats.all;
+            let moves = king_attacks(our_king_sq) & !self.state.meta.threats;
             for to in moves & their_pieces {
                 move_list.push(Move::new(our_king_sq, to));
             }
@@ -652,7 +652,7 @@ impl Board {
         }
 
         let valid_target_squares = if self.in_check() {
-            RAY_INTERSECTING[our_king_sq][self.state.threats.checkers.first().unwrap()]
+            RAY_INTERSECTING[our_king_sq][self.state.meta.checkers.first().unwrap()]
         } else {
             SquareSet::FULL
         };
@@ -674,7 +674,7 @@ impl Board {
         }
 
         // kings
-        let moves = king_attacks(our_king_sq) & !self.state.threats.all;
+        let moves = king_attacks(our_king_sq) & !self.state.meta.threats;
         for to in moves & their_pieces {
             move_list.push(Move::new(our_king_sq, to));
         }
@@ -862,9 +862,9 @@ impl Board {
         debug_assert_eq!(our_king.count(), 1);
         let our_king_sq = our_king.first().unwrap();
 
-        if self.state.threats.checkers.count() > 1 {
+        if self.state.meta.checkers.count() > 1 {
             // we're in double-check, so we can only move the king.
-            let moves = king_attacks(our_king_sq) & !self.state.threats.all;
+            let moves = king_attacks(our_king_sq) & !self.state.meta.threats;
             for to in moves & freespace {
                 move_list.push(Move::new(our_king_sq, to));
             }
@@ -872,7 +872,7 @@ impl Board {
         }
 
         let valid_target_squares = if self.in_check() {
-            RAY_BETWEEN[our_king_sq][self.state.threats.checkers.first().unwrap()]
+            RAY_BETWEEN[our_king_sq][self.state.meta.checkers.first().unwrap()]
         } else {
             SquareSet::FULL
         };
@@ -890,7 +890,7 @@ impl Board {
         }
 
         // kings
-        let moves = king_attacks(our_king_sq) & !self.state.threats.all;
+        let moves = king_attacks(our_king_sq) & !self.state.meta.threats;
         for to in moves & !blockers {
             move_list.push(Move::new(our_king_sq, to));
         }
@@ -1006,13 +1006,10 @@ mod tests {
         let pos = Board::from_fen("r4rk1/2pb1ppQ/2pp1q2/p1n5/2P1B3/PP2P3/3N1PPP/R4RK1 b - - 0 17")
             .unwrap();
 
-        assert_eq!(
-            pos.state.threats.checkers,
-            SquareSet::from_square(Square::H7)
-        );
+        assert_eq!(pos.state.meta.checkers, SquareSet::from_square(Square::H7));
 
-        assert!(pos.state.threats.all.contains_square(Square::H8));
-        assert!(pos.state.threats.all.contains_square(Square::H5));
+        assert!(pos.state.meta.threats.contains_square(Square::H8));
+        assert!(pos.state.meta.threats.contains_square(Square::H5));
 
         let mut ml = MoveList::new();
 
@@ -1023,7 +1020,7 @@ mod tests {
             let Some(Piece::WK) = pos.state.mailbox[m.from()] else {
                 continue;
             };
-            assert!(!pos.state.threats.all.contains_square(m.to()));
+            assert!(!pos.state.meta.threats.contains_square(m.to()));
         }
     }
 

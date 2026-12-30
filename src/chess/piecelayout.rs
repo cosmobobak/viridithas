@@ -235,35 +235,7 @@ impl PieceLayout {
         king_bb.first().unwrap()
     }
 
-    pub fn generate_pin_rays(&self, side: Colour) -> SquareSet {
-        use PieceType::{Bishop, Queen, Rook};
-
-        let mut pin_rays = SquareSet::EMPTY;
-
-        let king = self.king_sq(side);
-
-        let us = self.colours[side] ^ king.as_set(); // removing king so we can use RAY_INTERSECTING
-        let them = self.colours[!side];
-
-        let their_diags = (self.pieces[Queen] | self.pieces[Bishop]) & them;
-        let their_orthos = (self.pieces[Queen] | self.pieces[Rook]) & them;
-
-        let potential_attackers =
-            diag_attacks(king, them) & their_diags | orth_attacks(king, them) & their_orthos;
-
-        for potential_attacker in potential_attackers {
-            let ray = RAY_INTERSECTING[king][potential_attacker];
-            if (us & ray).one() {
-                pin_rays |= ray;
-            }
-        }
-
-        pin_rays
-    }
-
-    pub fn generate_threats(&self, side: Colour) -> Threats {
-        let mut checkers = SquareSet::EMPTY;
-
+    pub fn generate_masks<const NULL: bool>(&self, side: Colour) -> Meta {
         let us = self.colours[side];
         let them = self.colours[!side];
         let their_pawns = self.pieces[PieceType::Pawn] & them;
@@ -291,14 +263,45 @@ impl PieceLayout {
         for sq in their_rooks {
             leq_rook |= orth_attacks(sq, blockers);
         }
-        let mut all_threats = leq_rook;
+        let mut threats = leq_rook;
         for sq in their_queens {
-            all_threats |= diag_attacks(sq, blockers);
-            all_threats |= orth_attacks(sq, blockers);
+            threats |= diag_attacks(sq, blockers);
+            threats |= orth_attacks(sq, blockers);
         }
-        all_threats |= king_attacks(their_king);
+        threats |= king_attacks(their_king);
+
+        let mut pin_rays = [SquareSet::EMPTY; 2];
+        let mut discoverers = [SquareSet::EMPTY; 2];
+        let mut slider_checkers = [SquareSet::EMPTY; 2];
+
+        let diags = self.pieces[PieceType::Queen] | self.pieces[PieceType::Bishop];
+        let orthos = self.pieces[PieceType::Queen] | self.pieces[PieceType::Rook];
+
+        if !NULL {
+            for king_side in [Colour::White, Colour::Black] {
+                let king = self.king_sq(king_side);
+                let snipers = (diag_attacks(king, SquareSet::EMPTY) & diags
+                    | orth_attacks(king, SquareSet::EMPTY) & orthos)
+                    & self.colours[!king_side];
+
+                for sniper in snipers {
+                    let ray = RAY_INTERSECTING[king][sniper];
+                    let between = (ray & blockers) ^ king.as_set() ^ sniper.as_set();
+                    if between == SquareSet::EMPTY {
+                        slider_checkers[king_side] |= sniper.as_set();
+                    } else if between.one() {
+                        if between & self.colours[king_side] == SquareSet::EMPTY {
+                            discoverers[!king_side] |= between;
+                        } else {
+                            pin_rays[king_side] |= ray;
+                        }
+                    }
+                }
+            }
+        }
 
         // compute checkers
+        let mut checkers = slider_checkers[side];
         let our_king_bb = us & self.pieces[PieceType::King];
         let our_king_sq = our_king_bb.first().unwrap();
         let backwards_from_king = match side {
@@ -308,37 +311,48 @@ impl PieceLayout {
         checkers |= backwards_from_king & their_pawns;
         let from_knight = knight_attacks(our_king_sq);
         checkers |= from_knight & their_knights;
-        let from_diag = diag_attacks(our_king_sq, blockers);
-        checkers |= from_diag & (their_bishops | their_queens);
-        let from_orth = orth_attacks(our_king_sq, blockers);
-        checkers |= from_orth & (their_rooks | their_queens);
 
-        let mut tellers = [SquareSet::EMPTY; 6];
-        tellers[PieceType::Pawn] = pawn_attacks_by(their_king.as_set(), !side);
-        tellers[PieceType::Knight] = knight_attacks(their_king);
-        tellers[PieceType::Bishop] = diag_attacks(their_king, blockers);
-        tellers[PieceType::Rook] = orth_attacks(their_king, blockers);
-        tellers[PieceType::Queen] = tellers[PieceType::Bishop] | tellers[PieceType::Rook];
+        let mut hypo_checkers = [SquareSet::EMPTY; 6];
+        hypo_checkers[PieceType::Pawn] = pawn_attacks_by(their_king.as_set(), !side);
+        hypo_checkers[PieceType::Knight] = knight_attacks(their_king);
+        hypo_checkers[PieceType::Bishop] = diag_attacks(their_king, blockers);
+        hypo_checkers[PieceType::Rook] = orth_attacks(their_king, blockers);
+        hypo_checkers[PieceType::Queen] =
+            hypo_checkers[PieceType::Bishop] | hypo_checkers[PieceType::Rook];
 
-        Threats {
-            all: all_threats,
+        Meta {
+            threats,
             leq_pawn,
             leq_minor,
             leq_rook,
             checkers,
-            tellers,
+            hypo_checkers,
+            pin_rays,
+            discoverers,
         }
     }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
-pub struct Threats {
-    pub all: SquareSet,
+pub struct Meta {
+    /// Squares attacked by the opponent.
+    pub threats: SquareSet,
+    /// Squares attacked by pawns.
     pub leq_pawn: SquareSet,
+    /// Squares attacked by minors and below.
     pub leq_minor: SquareSet,
+    /// Squares attacked by rooks and below.
     pub leq_rook: SquareSet,
+    /// Pieces giving check.
     pub checkers: SquareSet,
-    pub tellers: [SquareSet; 6],
+    /// Locations to which each piece-type could move to give check.
+    pub hypo_checkers: [SquareSet; 6],
+    /// Rays from the king containing a pinned piece.
+    ///
+    /// Inclusive of the king and the pinning attacker.
+    pub pin_rays: [SquareSet; 2],
+    /// Pieces that reveal check upon moving.
+    pub discoverers: [SquareSet; 2],
 }
 
 impl Display for PieceLayout {

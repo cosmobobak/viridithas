@@ -10,7 +10,7 @@ use std::{
 use crate::{
     chess::{
         piece::{Colour, Piece, PieceType},
-        piecelayout::{PieceLayout, Threats},
+        piecelayout::{Meta, PieceLayout},
         squareset::SquareSet,
     },
     lookups::{CASTLE_KEYS, EP_KEYS, PIECE_KEYS, SIDE_KEY},
@@ -459,14 +459,10 @@ pub struct State {
     pub fifty_move_counter: u8,
     /// The number of half moves made since the last null move.
     pub plies_from_null: u8,
-    /// Squares that the opponent attacks.
-    pub threats: Threats,
+    /// Meta-squaresets for various things.
+    pub meta: Meta,
     /// The square-sets of all the pieces on the board.
     pub bbs: PieceLayout,
-    /// Rays from the king containing a pinned piece.
-    ///
-    /// Inclusive of the king and the pinning attacker.
-    pub pin_rays: [SquareSet; 2],
     /// An array to accelerate `Board::piece_at()`.
     pub mailbox: [Option<Piece>; 64],
     /// Zobrist hashes.
@@ -481,9 +477,8 @@ impl Default for State {
             ep_square: None,
             fifty_move_counter: 0,
             plies_from_null: 0,
-            threats: Threats::default(),
+            meta: Meta::default(),
             bbs: PieceLayout::default(),
-            pin_rays: <[SquareSet; 2]>::default(),
             keys: Keys::default(),
         }
     }

@@ -1410,7 +1410,7 @@ pub fn alpha_beta<NT: NodeType>(
         let from = m.from();
         let hist_to = m.history_to_square();
         let moved = t.board.state.mailbox[from].unwrap();
-        let threats = t.board.state.threats.all;
+        let threats = t.board.state.meta.threats;
         let from_threat = usize::from(threats.contains_square(from));
         let to_threat = usize::from(threats.contains_square(hist_to));
         let stat_score = if is_quiet {
@@ -1822,9 +1822,9 @@ pub fn can_win_material(pos: &Board) -> bool {
     let bishops = pos.state.bbs.pieces[PieceType::Bishop] & us;
     let knights = pos.state.bbs.pieces[PieceType::Knight] & us;
 
-    (pos.state.threats.leq_rook & queens) != SquareSet::EMPTY
-        || (pos.state.threats.leq_minor & (queens | rooks)) != SquareSet::EMPTY
-        || (pos.state.threats.leq_pawn) & (queens | rooks | bishops | knights) != SquareSet::EMPTY
+    (pos.state.meta.leq_rook & queens) != SquareSet::EMPTY
+        || (pos.state.meta.leq_minor & (queens | rooks)) != SquareSet::EMPTY
+        || (pos.state.meta.leq_pawn) & (queens | rooks | bishops | knights) != SquareSet::EMPTY
 }
 
 /// See if a move looks like it would initiate a winning exchange.
@@ -1881,8 +1881,8 @@ pub fn static_exchange_eval(board: &Board, conf: &Config, m: Move, threshold: i3
     let king_sqs = [white_king.first().unwrap(), black_king.first().unwrap()];
 
     let pinners = [
-        board.state.pin_rays[Colour::White] & black,
-        board.state.pin_rays[Colour::Black] & white,
+        board.state.meta.pin_rays[Colour::White] & black,
+        board.state.meta.pin_rays[Colour::Black] & white,
     ];
 
     let mut attackers = bbs.all_attackers_to_sq(to, occupied);

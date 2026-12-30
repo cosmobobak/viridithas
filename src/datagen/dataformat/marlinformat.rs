@@ -116,7 +116,7 @@ impl PackedBoard {
         builder.set_fullmove_clock(self.fullmove_number.get());
 
         builder.regenerate_zobrist();
-        builder.regenerate_threats();
+        builder.regenerate_masks();
 
         let rules = if builder.castling_rights_mut().is_nonclassical() {
             Rules::Chess960
