@@ -662,13 +662,23 @@ impl CastlingRights {
     }
 
     /// A set of castling rights is nonclassical if they contain
-    /// rights that are non-A for queenside or non-H for kingside.
+    /// rights that are non-A for queenside or non-H for kingside,
+    /// or if a king off the E-file has rights.
     #[allow(unused)]
-    pub fn is_nonclassical(self) -> bool {
-        self.kingside(Colour::White).is_some_and(|f| f != File::H)
-            || self.kingside(Colour::Black).is_some_and(|f| f != File::H)
-            || self.queenside(Colour::White).is_some_and(|f| f != File::A)
-            || self.queenside(Colour::Black).is_some_and(|f| f != File::A)
+    pub fn is_nonclassical(self, board: &PieceLayout) -> bool {
+        let white_file = board.king_sq(Colour::White).file();
+        let black_file = board.king_sq(Colour::Black).file();
+        self.kingside(Colour::White)
+            .is_some_and(|f| f != File::H || white_file != File::E)
+            || self
+                .kingside(Colour::Black)
+                .is_some_and(|f| f != File::H || black_file != File::E)
+            || self
+                .queenside(Colour::White)
+                .is_some_and(|f| f != File::A || white_file != File::E)
+            || self
+                .queenside(Colour::Black)
+                .is_some_and(|f| f != File::A || black_file != File::E)
     }
 }
 

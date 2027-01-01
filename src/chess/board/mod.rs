@@ -456,7 +456,7 @@ impl Board {
     pub fn from_fen(fen: &str) -> Result<Self, crate::errors::FenParseError> {
         let parsed = Fen::parse_relaxed(fen)?;
         // interpret rights to generate mode:
-        let rules = if parsed.castling.is_nonclassical() {
+        let rules = if parsed.castling.is_nonclassical(&parsed.board) {
             Rules::Chess960
         } else {
             Rules::Classical
@@ -483,7 +483,7 @@ impl Board {
     pub fn from_quick(record: &str) -> Result<Self, crate::errors::QuickParseError> {
         let parsed = Quick::parse(record.trim_ascii())?;
         // interpret rights to generate mode:
-        let rules = if parsed.rights.is_nonclassical() {
+        let rules = if parsed.rights.is_nonclassical(&parsed.board) {
             Rules::Chess960
         } else {
             Rules::Classical

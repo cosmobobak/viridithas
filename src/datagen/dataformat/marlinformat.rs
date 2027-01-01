@@ -118,7 +118,10 @@ impl PackedBoard {
         builder.regenerate_zobrist();
         builder.regenerate_threats();
 
-        let rules = if builder.castling_rights_mut().is_nonclassical() {
+        let rules = if builder
+            .castling_rights()
+            .is_nonclassical(&builder.state.bbs)
+        {
             Rules::Chess960
         } else {
             Rules::Classical
