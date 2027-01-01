@@ -1543,7 +1543,7 @@ pub fn alpha_beta<NT: NodeType>(
                 t.pv_scratch[height + 1].moves.clear();
             }
             // finish off the LMR calculation started before the move was made:
-            let r = if depth > 2 && moves_made > (1 + usize::from(NT::ROOT)) {
+            let r = if depth > 1 && moves_made > (1 + usize::from(NT::ROOT)) {
                 t.ss[height].reduction = lmr_reduction;
                 lmr_reduction / 1024
             } else {
