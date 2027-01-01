@@ -231,84 +231,66 @@ impl Fen {
 
         let mut rights = CastlingRights::default();
 
-        // Find king positions
+        // Find king positions.
         let kings = board.pieces[PieceType::King];
         let white_king_sq = (kings & board.colours[Colour::White]).first().unwrap();
         let black_king_sq = (kings & board.colours[Colour::Black]).first().unwrap();
 
+        let mut parse_single = |colour: Colour, file: File| {
+            let king_sq = match colour {
+                Colour::White => white_king_sq,
+                Colour::Black => black_king_sq,
+            };
+
+            let rook_sq = Square::from_rank_file(Rank::One, file).relative_to(colour);
+
+            if !(board.pieces[PieceType::Rook] & board.colours[colour]).contains_square(rook_sq) {
+                return Err(FenParseError::NoCastlingRook {
+                    colour,
+                    rook_sq,
+                    castling: s.to_string(),
+                });
+            }
+
+            if king_sq.relative_to(colour).rank() != Rank::One {
+                return Err(FenParseError::KingNotOnBackRank {
+                    colour,
+                    castling: s.to_string(),
+                });
+            }
+
+            let king_file = king_sq.file();
+            if file == king_file {
+                return Err(FenParseError::KingOnCastlingFile {
+                    colour,
+                    file: format!("{king_file:?}"),
+                    castling: s.to_string(),
+                });
+            }
+
+            if file > king_file {
+                rights.set_kside(colour, file);
+            } else {
+                rights.set_qside(colour, file);
+            }
+
+            Ok(())
+        };
+
         for c in s.chars() {
             match c {
-                // Standard notation (assumes rooks on A/H files)
-                'K' => {
-                    rights.set_kingside(Colour::White, File::H);
-                }
-                'Q' => {
-                    rights.set_queenside(Colour::White, File::A);
-                }
-                'k' => {
-                    rights.set_kingside(Colour::Black, File::H);
-                }
-                'q' => {
-                    rights.set_queenside(Colour::Black, File::A);
-                }
-                // X-FEN / Shredder-FEN: uppercase file letter for white
                 'A'..='H' => {
-                    let file = File::from_index(c as u8 - b'A')
-                        .ok_or_else(|| FenParseError::InvalidCastling(s.to_string()))?;
-
-                    let king_sq = white_king_sq;
-
-                    if king_sq.rank() != Rank::One {
-                        return Err(FenParseError::KingNotOnBackRank {
-                            colour: "white",
-                            castling: s.to_string(),
-                        });
-                    }
-
-                    let king_file = king_sq.file();
-                    if file == king_file {
-                        return Err(FenParseError::KingOnCastlingFile {
-                            colour: "white",
-                            file: format!("{king_file:?}"),
-                            castling: s.to_string(),
-                        });
-                    }
-
-                    if file > king_file {
-                        rights.set_kingside(Colour::White, file);
-                    } else {
-                        rights.set_queenside(Colour::White, file);
-                    }
+                    let file = File::from_index(c as u8 - b'A').unwrap();
+                    parse_single(Colour::White, file)?;
                 }
-                // X-FEN / Shredder-FEN: lowercase file letter for black
                 'a'..='h' => {
-                    let file = File::from_index(c as u8 - b'a')
-                        .ok_or_else(|| FenParseError::InvalidCastling(s.to_string()))?;
-
-                    let king_sq = black_king_sq;
-
-                    if king_sq.rank() != Rank::Eight {
-                        return Err(FenParseError::KingNotOnBackRank {
-                            colour: "black",
-                            castling: s.to_string(),
-                        });
-                    }
-
-                    let king_file = king_sq.file();
-                    if file == king_file {
-                        return Err(FenParseError::KingOnCastlingFile {
-                            colour: "black",
-                            file: format!("{king_file:?}"),
-                            castling: s.to_string(),
-                        });
-                    }
-
-                    if file > king_file {
-                        rights.set_kingside(Colour::Black, file);
-                    } else {
-                        rights.set_queenside(Colour::Black, file);
-                    }
+                    let file = File::from_index(c as u8 - b'a').unwrap();
+                    parse_single(Colour::Black, file)?;
                 }
+                'K' => parse_single(Colour::White, File::H)?,
+                'Q' => parse_single(Colour::White, File::A)?,
+                'k' => parse_single(Colour::Black, File::H)?,
+                'q' => parse_single(Colour::Black, File::A)?,
                 _ => return Err(FenParseError::InvalidCastling(s.to_string())),
             }
         }
@@ -478,11 +460,45 @@ mod tests {
 
     #[test]
     fn parse_chess960_shredder_fen() {
-        // Chess960 position with rooks on B and G files
-        let fen = Fen::parse("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w BGbg - 0 1");
-        // This should fail because standard position has king on E, and B < E, G > E
-        // so B is queenside, G is kingside
-        assert!(fen.is_ok());
+        let fen = Fen::parse("1r2k1r1/pppppppp/8/8/8/8/PPPPPPPP/1R2K1R1 w BGbg - 0 1").unwrap();
+        let mut expected = CastlingRights::default();
+        for colour in Colour::all() {
+            expected.set_kside(colour, File::G);
+            expected.set_qside(colour, File::B);
+        }
+        assert_eq!(fen.castling, expected);
+    }
+
+    #[test]
+    fn reject_castling_without_rook() {
+        let result = Fen::parse("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w BGbg - 0 1");
+        assert!(matches!(
+            result,
+            Err(FenParseError::NoCastlingRook {
+                colour: Colour::White,
+                rook_sq: Square::B1,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn nonclassical_rights() {
+        for (fen, nonclassical) in [
+            ("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", false),
+            ("r2k3r/8/8/8/8/8/8/R2K3R w KQkq - 0 1", true),
+            ("r2k3r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", true),
+            ("r2k3r/8/8/8/8/8/8/R3K2R w KQ - 0 1", false),
+            ("r2k3r/8/8/8/8/8/8/R2K3R w - - 0 1", false),
+            ("1r2k1r1/8/8/8/8/8/8/1R2K1R1 w BGbg - 0 1", true),
+        ] {
+            let parsed = Fen::parse(fen).unwrap();
+            assert_eq!(
+                parsed.castling.is_nonclassical(&parsed.board),
+                nonclassical,
+                "{fen}"
+            );
+        }
     }
 
     #[test]

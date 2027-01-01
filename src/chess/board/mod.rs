@@ -266,13 +266,13 @@ impl Board {
                 None
             }
         });
-        let queenside_file = rook_indices.next().unwrap();
-        let kingside_file = rook_indices.next().unwrap();
+        let qside_file = rook_indices.next().unwrap();
+        let kside_file = rook_indices.next().unwrap();
         self.state.castle_perm = CastlingRights::new(
-            Some(File::from_index(kingside_file as u8).unwrap()),
-            Some(File::from_index(queenside_file as u8).unwrap()),
-            Some(File::from_index(kingside_file as u8).unwrap()),
-            Some(File::from_index(queenside_file as u8).unwrap()),
+            Some(File::from_index(kside_file as u8).unwrap()),
+            Some(File::from_index(qside_file as u8).unwrap()),
+            Some(File::from_index(kside_file as u8).unwrap()),
+            Some(File::from_index(qside_file as u8).unwrap()),
         );
         self.state.keys = self.state.generate_pos_keys(self.side);
         self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
@@ -280,7 +280,7 @@ impl Board {
 
     // NOTE: Mutable operations like this are basically awful and should be removed or made private.
     pub fn set_dfrc_idx(&mut self, scharnagl: usize) {
-        #![allow(clippy::cast_possible_truncation)]
+        #![expect(clippy::cast_possible_truncation, clippy::similar_names)]
         assert!(scharnagl < 960 * 960, "double scharnagl index out of range");
         let white_backrank = Self::get_scharnagl_backrank(scharnagl % 960);
         let black_backrank = Self::get_scharnagl_backrank(scharnagl / 960);
@@ -311,8 +311,8 @@ impl Board {
                 None
             }
         });
-        let white_queenside_file = white_rook_indices.next().unwrap();
-        let white_kingside_file = white_rook_indices.next().unwrap();
+        let white_qside_file = white_rook_indices.next().unwrap();
+        let white_kside_file = white_rook_indices.next().unwrap();
         let mut black_rook_indices = black_backrank.iter().enumerate().filter_map(|(i, &piece)| {
             if piece == PieceType::Rook {
                 Some(i)
@@ -320,13 +320,13 @@ impl Board {
                 None
             }
         });
-        let black_queenside_file = black_rook_indices.next().unwrap();
-        let black_kingside_file = black_rook_indices.next().unwrap();
+        let black_qside_file = black_rook_indices.next().unwrap();
+        let black_kside_file = black_rook_indices.next().unwrap();
         self.state.castle_perm = CastlingRights::new(
-            Some(File::from_index(white_kingside_file as u8).unwrap()),
-            Some(File::from_index(white_queenside_file as u8).unwrap()),
-            Some(File::from_index(black_kingside_file as u8).unwrap()),
-            Some(File::from_index(black_queenside_file as u8).unwrap()),
+            Some(File::from_index(white_kside_file as u8).unwrap()),
+            Some(File::from_index(white_qside_file as u8).unwrap()),
+            Some(File::from_index(black_kside_file as u8).unwrap()),
+            Some(File::from_index(black_qside_file as u8).unwrap()),
         );
         self.state.keys = self.state.generate_pos_keys(self.side);
         self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
@@ -490,7 +490,7 @@ impl Board {
     pub fn from_fen(fen: &str) -> Result<Self, crate::errors::FenParseError> {
         let parsed = Fen::parse_relaxed(fen)?;
         // interpret rights to generate mode:
-        let rules = if parsed.castling.is_nonclassical() {
+        let rules = if parsed.castling.is_nonclassical(&parsed.board) {
             Rules::Chess960
         } else {
             Rules::Classical
@@ -517,7 +517,7 @@ impl Board {
     pub fn from_quick(record: &str) -> Result<Self, crate::errors::QuickParseError> {
         let parsed = Quick::parse(record.trim_ascii())?;
         // interpret rights to generate mode:
-        let rules = if parsed.rights.is_nonclassical() {
+        let rules = if parsed.rights.is_nonclassical(&parsed.board) {
             Rules::Chess960
         } else {
             Rules::Classical
@@ -652,7 +652,7 @@ impl Board {
         }
         let (king_dst, rook_dst) = if m.to() > m.from() {
             // kingside castling.
-            if self.state.castle_perm.kingside(self.side) != Some(m.to().file()) {
+            if self.state.castle_perm.kside(self.side) != Some(m.to().file()) {
                 // the to-square doesn't match the castling rights
                 // (it goes to the wrong place, or the rights don't exist)
                 return false;
@@ -663,7 +663,7 @@ impl Board {
             )
         } else {
             // queenside castling.
-            if self.state.castle_perm.queenside(self.side) != Some(m.to().file()) {
+            if self.state.castle_perm.qside(self.side) != Some(m.to().file()) {
                 // the to-square doesn't match the castling rights
                 // (it goes to the wrong place, or the rights don't exist)
                 return false;
@@ -857,10 +857,10 @@ impl Board {
             self.state.bbs.clear_piece_at(from, piece);
             let to_file = Some(to.file());
             let rook_from = to;
-            let rook_to = if to_file == castling_perm.kingside(side) {
+            let rook_to = if to_file == castling_perm.kside(side) {
                 to = Square::G1.relative_to(side);
                 Square::F1.relative_to(side)
-            } else if to_file == castling_perm.queenside(side) {
+            } else if to_file == castling_perm.qside(side) {
                 to = Square::C1.relative_to(side);
                 Square::D1.relative_to(side)
             } else {
@@ -968,15 +968,15 @@ impl Board {
         self.state.keys.zobrist ^= CASTLE_KEYS[castling_perm.hashkey_index()];
         // update castling rights
         if piece == Piece::WR && from.rank() == Rank::One {
-            if Some(from.file()) == castling_perm.kingside(Colour::White) {
+            if Some(from.file()) == castling_perm.kside(Colour::White) {
                 castling_perm.clear_side::<true, White>();
-            } else if Some(from.file()) == castling_perm.queenside(Colour::White) {
+            } else if Some(from.file()) == castling_perm.qside(Colour::White) {
                 castling_perm.clear_side::<false, White>();
             }
         } else if piece == Piece::BR && from.rank() == Rank::Eight {
-            if Some(from.file()) == castling_perm.kingside(Colour::Black) {
+            if Some(from.file()) == castling_perm.kside(Colour::Black) {
                 castling_perm.clear_side::<true, Black>();
-            } else if Some(from.file()) == castling_perm.queenside(Colour::Black) {
+            } else if Some(from.file()) == castling_perm.qside(Colour::Black) {
                 castling_perm.clear_side::<false, Black>();
             }
         } else if piece == Piece::WK {
@@ -1609,10 +1609,10 @@ impl Display for Board {
             write!(f, "-")?;
         } else {
             for (_, ch) in [
-                self.state.castle_perm.kingside(Colour::White),
-                self.state.castle_perm.queenside(Colour::White),
-                self.state.castle_perm.kingside(Colour::Black),
-                self.state.castle_perm.queenside(Colour::Black),
+                self.state.castle_perm.kside(Colour::White),
+                self.state.castle_perm.qside(Colour::White),
+                self.state.castle_perm.kside(Colour::Black),
+                self.state.castle_perm.qside(Colour::Black),
             ]
             .into_iter()
             .zip("KQkq".chars())
