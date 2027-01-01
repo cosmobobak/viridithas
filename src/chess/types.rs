@@ -666,19 +666,14 @@ impl CastlingRights {
     /// or if a king off the E-file has rights.
     #[allow(unused)]
     pub fn is_nonclassical(self, board: &PieceLayout) -> bool {
-        let white_file = board.king_sq(Colour::White).file();
-        let black_file = board.king_sq(Colour::Black).file();
-        self.kside(Colour::White)
-            .is_some_and(|f| f != File::H || white_file != File::E)
-            || self
-                .kside(Colour::Black)
-                .is_some_and(|f| f != File::H || black_file != File::E)
-            || self
-                .qside(Colour::White)
-                .is_some_and(|f| f != File::A || white_file != File::E)
-            || self
-                .qside(Colour::Black)
-                .is_some_and(|f| f != File::A || black_file != File::E)
+        use Colour::{Black, White};
+        use File::{A, E, H};
+        let white_file = board.king_sq(White).file();
+        let black_file = board.king_sq(Black).file();
+        self.kside(White).is_some_and(|f| f != H || white_file != E)
+            || self.kside(Black).is_some_and(|f| f != H || black_file != E)
+            || self.qside(White).is_some_and(|f| f != A || white_file != E)
+            || self.qside(Black).is_some_and(|f| f != A || black_file != E)
     }
 }
 
