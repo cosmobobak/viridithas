@@ -612,14 +612,14 @@ impl CastlingRights {
     }
 
     pub fn remove<C: Col>(&mut self, file: File) {
-        if self.kingside(C::COLOUR) == Some(file) {
+        if self.kside(C::COLOUR) == Some(file) {
             self.clear_side::<true, C>();
-        } else if self.queenside(C::COLOUR) == Some(file) {
+        } else if self.qside(C::COLOUR) == Some(file) {
             self.clear_side::<false, C>();
         }
     }
 
-    pub fn kingside(self, side: Colour) -> Option<File> {
+    pub fn kside(self, side: Colour) -> Option<File> {
         #![allow(clippy::cast_possible_truncation)]
         let presence = [Self::WKCA, Self::BKCA][side];
         if self.data & presence == 0 {
@@ -631,7 +631,7 @@ impl CastlingRights {
         File::from_index(value as u8)
     }
 
-    pub fn queenside(self, side: Colour) -> Option<File> {
+    pub fn qside(self, side: Colour) -> Option<File> {
         #![allow(clippy::cast_possible_truncation)]
         let presence = [Self::WQCA, Self::BQCA][side];
         if self.data & presence == 0 {
@@ -643,7 +643,7 @@ impl CastlingRights {
         File::from_index(value as u8)
     }
 
-    pub fn set_kingside(&mut self, side: Colour, file: File) {
+    pub fn set_kside(&mut self, side: Colour, file: File) {
         let presence = [Self::WKCA, Self::BKCA][side];
         let shift = [Self::WK_SHIFT, Self::BK_SHIFT][side];
         let mask = [!Self::WK_MASK, !Self::BK_MASK][side];
@@ -652,7 +652,7 @@ impl CastlingRights {
         self.data |= (value << shift) | presence;
     }
 
-    pub fn set_queenside(&mut self, side: Colour, file: File) {
+    pub fn set_qside(&mut self, side: Colour, file: File) {
         let presence = [Self::WQCA, Self::BQCA][side];
         let shift = [Self::WQ_SHIFT, Self::BQ_SHIFT][side];
         let mask = [!Self::WQ_MASK, !Self::BQ_MASK][side];
@@ -668,16 +668,16 @@ impl CastlingRights {
     pub fn is_nonclassical(self, board: &PieceLayout) -> bool {
         let white_file = board.king_sq(Colour::White).file();
         let black_file = board.king_sq(Colour::Black).file();
-        self.kingside(Colour::White)
+        self.kside(Colour::White)
             .is_some_and(|f| f != File::H || white_file != File::E)
             || self
-                .kingside(Colour::Black)
+                .kside(Colour::Black)
                 .is_some_and(|f| f != File::H || black_file != File::E)
             || self
-                .queenside(Colour::White)
+                .qside(Colour::White)
                 .is_some_and(|f| f != File::A || white_file != File::E)
             || self
-                .queenside(Colour::Black)
+                .qside(Colour::Black)
                 .is_some_and(|f| f != File::A || black_file != File::E)
     }
 }
@@ -718,18 +718,18 @@ mod tests {
         let mut rights = CastlingRights::default();
 
         // Test white kingside
-        assert_eq!(rights.kingside(Colour::White), None);
-        rights.set_kingside(Colour::White, File::H);
-        assert_eq!(rights.kingside(Colour::White), Some(File::H));
+        assert_eq!(rights.kside(Colour::White), None);
+        rights.set_kside(Colour::White, File::H);
+        assert_eq!(rights.kside(Colour::White), Some(File::H));
 
         // Test black kingside
-        assert_eq!(rights.kingside(Colour::Black), None);
-        rights.set_kingside(Colour::Black, File::H);
-        assert_eq!(rights.kingside(Colour::Black), Some(File::H));
+        assert_eq!(rights.kside(Colour::Black), None);
+        rights.set_kside(Colour::Black, File::H);
+        assert_eq!(rights.kside(Colour::Black), Some(File::H));
 
         // Test overwriting existing rights
-        rights.set_kingside(Colour::White, File::G);
-        assert_eq!(rights.kingside(Colour::White), Some(File::G));
+        rights.set_kside(Colour::White, File::G);
+        assert_eq!(rights.kside(Colour::White), Some(File::G));
     }
 
     #[test]
@@ -737,18 +737,18 @@ mod tests {
         let mut rights = CastlingRights::default();
 
         // Test white queenside
-        assert_eq!(rights.queenside(Colour::White), None);
-        rights.set_queenside(Colour::White, File::A);
-        assert_eq!(rights.queenside(Colour::White), Some(File::A));
+        assert_eq!(rights.qside(Colour::White), None);
+        rights.set_qside(Colour::White, File::A);
+        assert_eq!(rights.qside(Colour::White), Some(File::A));
 
         // Test black queenside
-        assert_eq!(rights.queenside(Colour::Black), None);
-        rights.set_queenside(Colour::Black, File::A);
-        assert_eq!(rights.queenside(Colour::Black), Some(File::A));
+        assert_eq!(rights.qside(Colour::Black), None);
+        rights.set_qside(Colour::Black, File::A);
+        assert_eq!(rights.qside(Colour::Black), Some(File::A));
 
         // Test overwriting existing rights
-        rights.set_queenside(Colour::White, File::B);
-        assert_eq!(rights.queenside(Colour::White), Some(File::B));
+        rights.set_qside(Colour::White, File::B);
+        assert_eq!(rights.qside(Colour::White), Some(File::B));
     }
 
     #[test]
@@ -756,22 +756,22 @@ mod tests {
         let mut rights =
             CastlingRights::new(Some(File::H), Some(File::A), Some(File::H), Some(File::A));
 
-        assert_eq!(rights.kingside(Colour::White), Some(File::H));
-        assert_eq!(rights.queenside(Colour::White), Some(File::A));
-        assert_eq!(rights.kingside(Colour::Black), Some(File::H));
-        assert_eq!(rights.queenside(Colour::Black), Some(File::A));
+        assert_eq!(rights.kside(Colour::White), Some(File::H));
+        assert_eq!(rights.qside(Colour::White), Some(File::A));
+        assert_eq!(rights.kside(Colour::Black), Some(File::H));
+        assert_eq!(rights.qside(Colour::Black), Some(File::A));
 
         // Test clearing white rights
         rights.clear::<White>();
-        assert_eq!(rights.kingside(Colour::White), None);
-        assert_eq!(rights.queenside(Colour::White), None);
-        assert_eq!(rights.kingside(Colour::Black), Some(File::H));
-        assert_eq!(rights.queenside(Colour::Black), Some(File::A));
+        assert_eq!(rights.kside(Colour::White), None);
+        assert_eq!(rights.qside(Colour::White), None);
+        assert_eq!(rights.kside(Colour::Black), Some(File::H));
+        assert_eq!(rights.qside(Colour::Black), Some(File::A));
 
         // Test clearing black rights
         rights.clear::<Black>();
-        assert_eq!(rights.kingside(Colour::Black), None);
-        assert_eq!(rights.queenside(Colour::Black), None);
+        assert_eq!(rights.kside(Colour::Black), None);
+        assert_eq!(rights.qside(Colour::Black), None);
     }
 
     #[test]
@@ -781,16 +781,16 @@ mod tests {
 
         // Remove white kingside by file
         rights.remove::<White>(File::H);
-        assert_eq!(rights.kingside(Colour::White), None);
-        assert_eq!(rights.queenside(Colour::White), Some(File::A));
+        assert_eq!(rights.kside(Colour::White), None);
+        assert_eq!(rights.qside(Colour::White), Some(File::A));
 
         // Remove black queenside by file
         rights.remove::<Black>(File::A);
-        assert_eq!(rights.kingside(Colour::Black), Some(File::H));
-        assert_eq!(rights.queenside(Colour::Black), None);
+        assert_eq!(rights.kside(Colour::Black), Some(File::H));
+        assert_eq!(rights.qside(Colour::Black), None);
 
         // Removing non-existent rights should have no effect
         rights.remove::<White>(File::G);
-        assert_eq!(rights.queenside(Colour::White), Some(File::A));
+        assert_eq!(rights.qside(Colour::White), Some(File::A));
     }
 }

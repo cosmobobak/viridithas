@@ -708,7 +708,7 @@ impl Board {
                 return;
             }
 
-            let castling_kingside = self.state.castle_perm.kingside(C::COLOUR);
+            let castling_kingside = self.state.castle_perm.kside(C::COLOUR);
             if let Some(castling_kingside) = castling_kingside {
                 let king_dst = Square::G1.relative_to(C::COLOUR);
                 let rook_dst = Square::F1.relative_to(C::COLOUR);
@@ -726,7 +726,7 @@ impl Board {
                 );
             }
 
-            let castling_queenside = self.state.castle_perm.queenside(C::COLOUR);
+            let castling_queenside = self.state.castle_perm.qside(C::COLOUR);
             if let Some(castling_queenside) = castling_queenside {
                 let king_dst = Square::C1.relative_to(C::COLOUR);
                 let rook_dst = Square::D1.relative_to(C::COLOUR);
@@ -762,8 +762,8 @@ impl Board {
             let q_to = Square::A1.relative_to(C::COLOUR);
             let k_thru = Square::F1.relative_to(C::COLOUR);
             let q_thru = Square::D1.relative_to(C::COLOUR);
-            let k_perm = self.state.castle_perm.kingside(C::COLOUR);
-            let q_perm = self.state.castle_perm.queenside(C::COLOUR);
+            let k_perm = self.state.castle_perm.kside(C::COLOUR);
+            let q_perm = self.state.castle_perm.qside(C::COLOUR);
 
             // stupid hack to avoid redoing or eagerly doing hard work.
             let mut cache = None;

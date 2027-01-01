@@ -48,9 +48,9 @@ impl PackedBoard {
             };
             if piece_type == PieceType::Rook && sq.rank() == rank1 {
                 let castling_file = if board.state.bbs.king_sq(colour) < sq {
-                    board.castling_rights().kingside(colour)
+                    board.castling_rights().kside(colour)
                 } else {
-                    board.castling_rights().queenside(colour)
+                    board.castling_rights().qside(colour)
                 };
                 if Some(sq.file()) == castling_file {
                     piece_code = UNMOVED_ROOK;
@@ -92,13 +92,9 @@ impl PackedBoard {
             let piece_type = match piece_code {
                 UNMOVED_ROOK => {
                     if seen_king[colour] {
-                        builder
-                            .castling_rights_mut()
-                            .set_kingside(colour, sq.file());
+                        builder.castling_rights_mut().set_kside(colour, sq.file());
                     } else {
-                        builder
-                            .castling_rights_mut()
-                            .set_queenside(colour, sq.file());
+                        builder.castling_rights_mut().set_qside(colour, sq.file());
                     }
                     PieceType::Rook
                 }

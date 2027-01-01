@@ -269,9 +269,9 @@ impl Fen {
             }
 
             if file > king_file {
-                rights.set_kingside(colour, file);
+                rights.set_kside(colour, file);
             } else {
-                rights.set_queenside(colour, file);
+                rights.set_qside(colour, file);
             }
 
             Ok(())
@@ -463,8 +463,8 @@ mod tests {
         let fen = Fen::parse("1r2k1r1/pppppppp/8/8/8/8/PPPPPPPP/1R2K1R1 w BGbg - 0 1").unwrap();
         let mut expected = CastlingRights::default();
         for colour in Colour::all() {
-            expected.set_kingside(colour, File::G);
-            expected.set_queenside(colour, File::B);
+            expected.set_kside(colour, File::G);
+            expected.set_qside(colour, File::B);
         }
         assert_eq!(fen.castling, expected);
     }
