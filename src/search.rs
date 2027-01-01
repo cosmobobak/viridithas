@@ -1445,6 +1445,8 @@ pub fn alpha_beta<NT: NodeType>(
         lmr_reduction -= correction.abs() * t.info.conf.lmr_corr_mul / 16384;
         // reduce more for moves tried after several alpha-raises
         lmr_reduction += alpha_raises * t.info.conf.lmr_alpha_raise_mul;
+        // reduce less if the move gives check.
+        lmr_reduction -= i32::from(t.board.gives_check(m)) * t.info.conf.lmr_check_mul;
 
         let lmr_depth = std::cmp::max(
             depth
@@ -1542,11 +1544,8 @@ pub fn alpha_beta<NT: NodeType>(
             }
             // finish off the LMR calculation started before the move was made:
             let r = if depth > 2 && moves_made > (1 + usize::from(NT::ROOT)) {
-                // reduce less if the move gives check.
-                let r = lmr_reduction - i32::from(t.board.in_check()) * t.info.conf.lmr_check_mul;
-
-                t.ss[height].reduction = r;
-                r / 1024
+                t.ss[height].reduction = lmr_reduction;
+                lmr_reduction / 1024
             } else {
                 t.ss[height].reduction = 1024;
                 1
