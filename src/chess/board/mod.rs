@@ -2056,6 +2056,9 @@ mod tests {
             for line in std::fs::read_to_string(path).unwrap().lines() {
                 let fen = line.split(';').next().unwrap().trim();
                 let mut board = Board::from_fen(fen).unwrap();
+                if path.contains("frc") {
+                    board.rules = Rules::Chess960;
+                }
                 verify_gives_check(&mut board, 2);
             }
         }
