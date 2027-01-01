@@ -328,9 +328,9 @@ impl Board {
     fn find_castling_move(&self, kingside: bool) -> Option<Move> {
         let king_sq = self.state.bbs.king_sq(self.turn());
         let castle_perm = if kingside {
-            self.state.castle_perm.kingside(self.turn())
+            self.state.castle_perm.kside(self.turn())
         } else {
-            self.state.castle_perm.queenside(self.turn())
+            self.state.castle_perm.qside(self.turn())
         };
 
         let rook_file = castle_perm?;

@@ -115,10 +115,10 @@ impl Quick {
         }
 
         let rights = CastlingRights::new(
-            (misc & 1 != 0).then_some(File::H), // white_kingside
-            (misc & 2 != 0).then_some(File::A), // white_queenside
-            (misc & 4 != 0).then_some(File::H), // black_kingside
-            (misc & 8 != 0).then_some(File::A), // black_queenside
+            (misc & 1 != 0).then_some(File::H), // white kingside
+            (misc & 2 != 0).then_some(File::A), // white queenside
+            (misc & 4 != 0).then_some(File::H), // black kingside
+            (misc & 8 != 0).then_some(File::A), // black queenside
         );
 
         // TODO check that the castling rights are set properly

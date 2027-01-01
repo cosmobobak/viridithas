@@ -98,16 +98,21 @@ pub enum FenParseError {
     #[error(
         "{colour} king is not on the back rank, but castling rights \"{castling}\" imply present castling rights"
     )]
-    KingNotOnBackRank {
-        colour: &'static str,
-        castling: String,
-    },
+    KingNotOnBackRank { colour: Colour, castling: String },
     #[error(
         "{colour} king is on file {file}, but got castling rights on that file: \"{castling}\""
     )]
     KingOnCastlingFile {
-        colour: &'static str,
+        colour: Colour,
         file: String,
+        castling: String,
+    },
+    #[error(
+        "castling rights for {colour} require rook on {rook_sq}, but none found: \"{castling}\""
+    )]
+    NoCastlingRook {
+        colour: Colour,
+        rook_sq: Square,
         castling: String,
     },
     #[error("expected en passant part")]
