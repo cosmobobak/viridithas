@@ -266,7 +266,7 @@ impl MovePicker {
         let cont_blocks =
             [1, 2].map(|i| (height >= i).then(|| &histories.continuation[ss[height - i].ch_idx]));
 
-        let threats = board.state.threats.all;
+        let threats = board.state.meta.threats;
         #[expect(clippy::cast_possible_truncation)]
         let pawn_index = (board.state.keys.pawn % HASH_HISTORY_SIZE as u64) as usize;
 
@@ -326,26 +326,26 @@ impl MovePicker {
                     }
                 }
                 PieceType::Knight | PieceType::Bishop => {
-                    if board.state.threats.leq_pawn.contains_square(from) {
+                    if board.state.meta.leq_pawn.contains_square(from) {
                         score += 4000;
                     }
-                    if board.state.threats.leq_pawn.contains_square(to) {
+                    if board.state.meta.leq_pawn.contains_square(to) {
                         score -= 4000;
                     }
                 }
                 PieceType::Rook => {
-                    if board.state.threats.leq_minor.contains_square(from) {
+                    if board.state.meta.leq_minor.contains_square(from) {
                         score += 8000;
                     }
-                    if board.state.threats.leq_minor.contains_square(to) {
+                    if board.state.meta.leq_minor.contains_square(to) {
                         score -= 8000;
                     }
                 }
                 PieceType::Queen => {
-                    if board.state.threats.leq_rook.contains_square(from) {
+                    if board.state.meta.leq_rook.contains_square(from) {
                         score += 12000;
                     }
-                    if board.state.threats.leq_rook.contains_square(to) {
+                    if board.state.meta.leq_rook.contains_square(to) {
                         score -= 12000;
                     }
                 }
@@ -359,7 +359,7 @@ impl MovePicker {
     pub fn score_captures(board: &Board, histories: &Histories, moves: &mut [MoveListEntry]) {
         const MVV_SCORE: [i32; 6] = [0, 2400, 2400, 4800, 9600, 0];
 
-        let threats = board.state.threats.all;
+        let threats = board.state.meta.threats;
         for m in moves {
             let from = m.mov.from();
             let to = m.mov.to();

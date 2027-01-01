@@ -431,7 +431,7 @@ mod tests {
             );
             assert_eq!(lhs.ply(), rhs.ply(), "ply {msg}");
             assert_eq!(lhs.state.keys, rhs.state.keys, "key {msg}");
-            assert_eq!(lhs.state.threats, rhs.state.threats, "threats {msg}");
+            assert_eq!(lhs.state.meta, rhs.state.meta, "masks {msg}");
             assert_eq!(lhs.height(), rhs.height(), "height {msg}");
         }
         // Grab `valid.sfens` from `cozy-chess` to run test

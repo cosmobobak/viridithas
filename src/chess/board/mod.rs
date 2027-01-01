@@ -11,10 +11,13 @@ use movegen::{MAX_POSITION_MOVES, RAY_BETWEEN, RAY_FULL};
 
 use crate::{
     chess::{
-        board::movegen::{MoveList, diag_attacks, orth_attacks, pawn_attacks, pawn_attacks_by},
+        board::movegen::{
+            MoveList, attacks_by_type, diag_attacks, orth_attacks, pawn_attacks, pawn_attacks_by,
+        },
         chessmove::{Move, MoveFlags},
         fen::Fen,
         piece::{Black, Col, Colour, Piece, PieceType, White},
+        piecelayout::Meta,
         quick::Quick,
         squareset::SquareSet,
         types::{CastlingRights, CheckState, File, Rank, Square, State},
@@ -62,7 +65,7 @@ impl Debug for Board {
             .field("chess960", &self.rules)
             .field("ply", &self.ply)
             .field("key", &self.state.keys.zobrist)
-            .field("threats", &self.state.threats)
+            .field("masks", &self.state.meta)
             .field("castle_perm", &self.state.castle_perm)
             .finish_non_exhaustive()
     }
@@ -121,14 +124,61 @@ impl Board {
     }
 
     pub fn in_check(&self) -> bool {
-        self.state.threats.checkers != SquareSet::EMPTY
+        self.state.meta.checkers != SquareSet::EMPTY
     }
 
+    #[inline]
     pub fn gives_check(&self, mv: Move) -> bool {
-        let moved_piece = mv
-            .promotion_type()
-            .unwrap_or_else(|| self.state.mailbox[mv.from()].unwrap().piece_type());
-        self.state.threats.tellers[moved_piece].contains_square(mv.to())
+        if mv.is_castle() || mv.is_ep() || mv.is_promo() {
+            return self.special_gives_check(mv);
+        }
+
+        let piece_type = self.state.mailbox[mv.from()].unwrap().piece_type();
+        self.state.meta.hypo_checkers[piece_type].contains_square(mv.to()) || self.unveils_check(mv)
+    }
+
+    #[inline]
+    fn unveils_check(&self, mv: Move) -> bool {
+        self.state.meta.discoverers[self.side].contains_square(mv.from())
+            && !RAY_FULL[self.state.bbs.king_sq(!self.side)][mv.from()].contains_square(mv.to())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn special_gives_check(&self, mv: Move) -> bool {
+        let from = mv.from();
+        let to = mv.to();
+        let bbs = &self.state.bbs;
+        let king = bbs.king_sq(!self.side);
+
+        if mv.is_castle() {
+            let rook_file = if to > from { File::F } else { File::D };
+            let rook_to = Square::from_rank_file(from.rank(), rook_file);
+            let occupied = (bbs.occupied() ^ from.as_set() ^ to.as_set())
+                | mv.history_to_square().as_set()
+                | rook_to.as_set();
+            return orth_attacks(rook_to, occupied).contains_square(king);
+        }
+
+        if self.unveils_check(mv) {
+            return true;
+        }
+
+        if let Some(promo) = mv.promotion_type() {
+            let occupied = bbs.occupied() ^ from.as_set();
+            return attacks_by_type(Piece::new(self.side, promo), to, occupied)
+                .contains_square(king);
+        }
+
+        let captured = Square::from_rank_file(from.rank(), to.file());
+        let occupied = bbs.occupied() ^ from.as_set() ^ to.as_set() ^ captured.as_set();
+        let us = bbs.colours[self.side];
+        let queens = bbs.pieces[PieceType::Queen];
+        let diags = (bbs.pieces[PieceType::Bishop] | queens) & us;
+        let orthos = (bbs.pieces[PieceType::Rook] | queens) & us;
+        self.state.meta.hypo_checkers[PieceType::Pawn].contains_square(to)
+            || diag_attacks(king, occupied) & diags != SquareSet::EMPTY
+            || orth_attacks(king, occupied) & orthos != SquareSet::EMPTY
     }
 
     pub fn zero_height(&mut self) {
@@ -168,8 +218,8 @@ impl Board {
     }
 
     #[cfg(feature = "datagen")]
-    pub fn regenerate_threats(&mut self) {
-        self.state.threats = self.state.bbs.generate_threats(self.side);
+    pub fn regenerate_masks(&mut self) {
+        self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
     }
 
     // NOTE: Mutable operations like this are basically awful and should be removed or made private.
@@ -225,11 +275,7 @@ impl Board {
             Some(File::from_index(qside_file as u8).unwrap()),
         );
         self.state.keys = self.state.generate_pos_keys(self.side);
-        self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pin_rays = [
-            self.state.bbs.generate_pin_rays(Colour::White),
-            self.state.bbs.generate_pin_rays(Colour::Black),
-        ];
+        self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
     }
 
     // NOTE: Mutable operations like this are basically awful and should be removed or made private.
@@ -283,11 +329,7 @@ impl Board {
             Some(File::from_index(black_qside_file as u8).unwrap()),
         );
         self.state.keys = self.state.generate_pos_keys(self.side);
-        self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pin_rays = [
-            self.state.bbs.generate_pin_rays(Colour::White),
-            self.state.bbs.generate_pin_rays(Colour::Black),
-        ];
+        self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
     }
 
     pub fn get_scharnagl_backrank(scharnagl: usize) -> [PieceType; 8] {
@@ -386,11 +428,7 @@ impl Board {
 
         // generate derived state
         self.state.keys = self.state.generate_pos_keys(self.side);
-        self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pin_rays = [
-            self.state.bbs.generate_pin_rays(Colour::White),
-            self.state.bbs.generate_pin_rays(Colour::Black),
-        ];
+        self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
 
         // clear illegal en-passant squares:
         let can_attack = self
@@ -439,11 +477,7 @@ impl Board {
         }
 
         self.state.keys = self.state.generate_pos_keys(self.side);
-        self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pin_rays = [
-            self.state.bbs.generate_pin_rays(Colour::White),
-            self.state.bbs.generate_pin_rays(Colour::Black),
-        ];
+        self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
     }
 
     pub fn startpos() -> Self {
@@ -511,7 +545,7 @@ impl Board {
         // self.check_validity();
 
         if C::WHITE == (self.side == Colour::Black) {
-            return self.state.threats.all.contains_square(sq);
+            return self.state.meta.threats.contains_square(sq);
         }
 
         self.state.bbs.sq_attacked_by::<C>(sq)
@@ -582,7 +616,8 @@ impl Board {
             return false;
         }
 
-        if moved_piece.piece_type() == PieceType::King && self.state.threats.all.contains_square(to)
+        if moved_piece.piece_type() == PieceType::King
+            && self.state.meta.threats.contains_square(to)
         {
             return false;
         }
@@ -678,8 +713,9 @@ impl Board {
         if m.is_castle() {
             let king_to = m.history_to_square();
             // TODO: determine necessity of first conditional component
-            return !(self.state.threats.all.contains_square(king_to)
-                || self.rules == Rules::Chess960 && self.state.pin_rays[turn].contains_square(to));
+            return !(self.state.meta.threats.contains_square(king_to)
+                || self.rules == Rules::Chess960
+                    && self.state.meta.pin_rays[turn].contains_square(to));
         } else if m.is_ep() {
             let rank = to.rank();
             let file = to.file();
@@ -714,33 +750,33 @@ impl Board {
 
         // moving anything other than the king
         // is illegal when in double-check.
-        if self.state.threats.checkers.many() {
+        if self.state.meta.checkers.many() {
             return false;
         }
 
         // if your piece is pinned, you can only
         // move it along the direction that it is
         // pinned in.
-        if self.state.pin_rays[turn].contains_square(from)
+        if self.state.meta.pin_rays[turn].contains_square(from)
             && !RAY_FULL[from][to].contains_square(king)
         {
             return false;
         }
 
         // not in check and not moving the king? a-ok.
-        if self.state.threats.checkers == SquareSet::EMPTY {
+        if self.state.meta.checkers == SquareSet::EMPTY {
             return true;
         }
 
         // single checker, you have to be
         // capturing it or blocking the check.
-        let checker = self.state.threats.checkers.first().unwrap();
-        (RAY_BETWEEN[king][checker] | self.state.threats.checkers).contains_square(to)
+        let checker = self.state.meta.checkers.first().unwrap();
+        (RAY_BETWEEN[king][checker] | self.state.meta.checkers).contains_square(to)
     }
 
     pub fn any_attacked(&self, squares: SquareSet, by: Colour) -> bool {
         if by == self.side.flip() {
-            squares & self.state.threats.all != SquareSet::EMPTY
+            squares & self.state.meta.threats != SquareSet::EMPTY
         } else {
             for sq in squares {
                 if self.sq_attacked(sq, by) {
@@ -996,11 +1032,7 @@ impl Board {
         self.ply += 1;
         self.height += 1;
 
-        self.state.threats = self.state.bbs.generate_threats(self.side);
-        self.state.pin_rays = [
-            self.state.bbs.generate_pin_rays(Colour::White),
-            self.state.bbs.generate_pin_rays(Colour::Black),
-        ];
+        self.state.meta = self.state.bbs.generate_masks::<false>(self.side);
 
         #[cfg(debug_assertions)]
         self.check_validity();
@@ -1044,7 +1076,11 @@ impl Board {
         self.ply += 1;
         self.height += 1;
 
-        self.state.threats = self.state.bbs.generate_threats(self.side);
+        self.state.meta = Meta {
+            pin_rays: self.state.meta.pin_rays,
+            discoverers: self.state.meta.discoverers,
+            ..self.state.bbs.generate_masks::<true>(self.side)
+        };
 
         #[cfg(debug_assertions)]
         self.check_validity();
@@ -1061,16 +1097,14 @@ impl Board {
         let State {
             ep_square,
             plies_from_null,
-            threats,
+            meta: masks,
             keys,
-            pin_rays,
             ..
         } = self.history.last().expect("No move to unmake!");
 
         self.state.ep_square = *ep_square;
         self.state.plies_from_null = *plies_from_null;
-        self.state.threats = *threats;
-        self.state.pin_rays = *pin_rays;
+        self.state.meta = *masks;
         self.state.keys.zobrist = keys.zobrist;
 
         self.history.pop();
@@ -1740,7 +1774,7 @@ mod tests {
 
         let board = Board::from_fen("3k4/8/8/5N2/8/1P6/8/K1Q1RB2 b - - 0 1").unwrap();
         assert_eq!(
-            board.state.threats.all,
+            board.state.meta.threats,
             SquareSet::from_inner(0x1454_9d56_bddd_5f3f)
         );
     }
@@ -1752,7 +1786,7 @@ mod tests {
 
         let board = Board::from_fen("2br1q1k/8/6p1/8/2n5/8/8/4K3 w - - 0 1").unwrap();
         assert_eq!(
-            board.state.threats.all,
+            board.state.meta.threats,
             SquareSet::from_inner(0xfcfa_bbbd_6ab9_2a28)
         );
     }
@@ -1980,5 +2014,53 @@ mod tests {
         }
         board.unmake_nullmove();
         assert_eq!(board.state.plies_from_null, 1);
+    }
+
+    fn verify_gives_check(board: &mut Board, depth: usize) {
+        for m in board.legal_moves() {
+            let predicted = board.gives_check(m);
+            board.make_move_simple(m);
+            let actual = board.in_check();
+            if depth > 1 {
+                verify_gives_check(board, depth - 1);
+            }
+            board.unmake_move_base();
+            assert_eq!(predicted, actual, "{} in {board}", m.display(board.rules()));
+        }
+    }
+
+    #[test]
+    fn gives_check_special_cases() {
+        for (fen, uci) in [
+            ("4k3/8/8/8/4N3/8/8/K3R3 w - - 0 1", "e4c5"),
+            ("4k3/8/8/8/4K3/8/8/4R3 w - - 0 1", "e4d4"),
+            ("5k2/8/8/8/8/8/8/4K2R w K - 0 1", "e1g1"),
+            ("8/4P3/8/8/4k3/8/8/K7 w - - 0 1", "e7e8q"),
+            ("8/1k6/8/3pP3/8/5B2/8/K7 w - d6 0 1", "e5d6"),
+        ] {
+            let mut board = Board::from_fen(fen).unwrap();
+            let m = board.parse_uci(uci).unwrap();
+            let predicted = board.gives_check(m);
+            board.make_move_simple(m);
+            assert_eq!(predicted, board.in_check(), "{uci} in {fen}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // too slow.
+    fn gives_check_matches_make_move() {
+        for path in [
+            "assets/epds/perftsuite.epd",
+            "assets/epds/frcperftsuite.epd",
+        ] {
+            for line in std::fs::read_to_string(path).unwrap().lines() {
+                let fen = line.split(';').next().unwrap().trim();
+                let mut board = Board::from_fen(fen).unwrap();
+                if path.contains("frc") {
+                    board.rules = Rules::Chess960;
+                }
+                verify_gives_check(&mut board, 2);
+            }
+        }
     }
 }

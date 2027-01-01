@@ -59,7 +59,7 @@ impl Histories {
         let to = mov.history_to_square();
         let moved = board.state.mailbox[to].expect("Cannot fail, move has been made.");
         debug_assert_eq!(moved.colour(), !board.turn());
-        let threats = board.history().last().unwrap().threats.all;
+        let threats = board.history().last().unwrap().meta.threats;
         self.update_main_history_single(from, to, moved, threats, delta);
     }
 
@@ -136,7 +136,7 @@ impl Histories {
         let from = m.from();
         let to = m.history_to_square();
         let moved = ctx.board.state.mailbox[from].unwrap();
-        let threats = ctx.board.state.threats.all;
+        let threats = ctx.board.state.meta.threats;
 
         let main_delta = history_delta(&conf.main_history, depth, good);
         let pawn_delta = history_delta(&conf.pawn_history, depth, good);
@@ -169,7 +169,7 @@ impl Histories {
         best_move: Move,
         depth: i32,
     ) {
-        let threats = ctx.board.state.threats.all;
+        let threats = ctx.board.state.meta.threats;
         let deltas =
             [false, true].map(|good| history_delta(&ctx.info.conf.tactical_history, depth, good));
         for &m in moves {
