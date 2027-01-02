@@ -102,6 +102,7 @@ mod simd {
         ntm_psqt: &Align<[i16; L1_IN]>,
         stm_thrt: &Align<[i16; L1_IN]>,
         ntm_thrt: &Align<[i16; L1_IN]>,
+        cont: [[&Align<[i8; L1_IN]>; 2]; 2],
         weights: &Align<[i8; L1_IN * L1_OUT]>,
         biases: &Align<[f32; L1_OUT]>,
         output: &mut Align<[f32; L1_OUT]>,
@@ -140,35 +141,30 @@ mod simd {
             let increment = simd::v128_splat(8);
 
             let mut offset = 0;
-            for [psqt, thrt] in [[stm_psqt, stm_thrt], [ntm_psqt, ntm_thrt]] {
+            let accs = [[stm_psqt, stm_thrt], [ntm_psqt, ntm_thrt]];
+            for ([psqt, thrt], [c0, c1]) in accs.into_iter().zip(cont) {
                 // separate accumulators are maintained for the two input feature-sets, as
                 // threat inputs are un-bucketed and can be more reliably updated without
                 // refreshes. the PSQT accumulator additionally stores the biases,
                 // the threat accumulator stores only the sum of threat matrix rows.
-                let psqt_ptr = psqt.as_ptr();
-                let thrt_ptr = thrt.as_ptr();
+
+                let load = |i: usize| {
+                    let psqt = simd::load_i16(psqt.as_ptr().add(i));
+                    let thrt = simd::load_i16(thrt.as_ptr().add(i));
+                    let c0 = simd::load_extend_i8(c0.as_ptr().add(i));
+                    let c1 = simd::load_extend_i8(c1.as_ptr().add(i));
+                    simd::add_i16(simd::add_i16(psqt, thrt), simd::add_i16(c0, c1))
+                };
 
                 for i in (0..L1_PAIR_COUNT).step_by(I16_CHUNK * 2) {
                     // load the left-hand pair inputs
-                    let input0ap = simd::load_i16(psqt_ptr.add(i + 0 * I16_CHUNK));
-                    let input0bp = simd::load_i16(psqt_ptr.add(i + 1 * I16_CHUNK));
-                    let input0at = simd::load_i16(thrt_ptr.add(i + 0 * I16_CHUNK));
-                    let input0bt = simd::load_i16(thrt_ptr.add(i + 1 * I16_CHUNK));
-
-                    // combine PSQT and threat preäctivations
-                    let input0a = simd::add_i16(input0ap, input0at);
-                    let input0b = simd::add_i16(input0bp, input0bt);
+                    let input0a = load(i + 0 * I16_CHUNK);
+                    let input0b = load(i + 1 * I16_CHUNK);
 
                     // load the right-hand pair inputs
                     let j = i + L1_PAIR_COUNT;
-                    let input1ap = simd::load_i16(psqt_ptr.add(j + 0 * I16_CHUNK));
-                    let input1bp = simd::load_i16(psqt_ptr.add(j + 1 * I16_CHUNK));
-                    let input1at = simd::load_i16(thrt_ptr.add(j + 0 * I16_CHUNK));
-                    let input1bt = simd::load_i16(thrt_ptr.add(j + 1 * I16_CHUNK));
-
-                    // combine PSQT and threat preäctivations
-                    let input1a = simd::add_i16(input1ap, input1at);
-                    let input1b = simd::add_i16(input1bp, input1bt);
+                    let input1a = load(j + 0 * I16_CHUNK);
+                    let input1b = load(j + 1 * I16_CHUNK);
 
                     // crelu the left-hand inputs
                     let clipped0a = simd::min_i16(simd::max_i16(input0a, ft_zero), ft_one);

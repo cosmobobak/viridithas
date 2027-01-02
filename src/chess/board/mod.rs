@@ -830,6 +830,13 @@ impl Board {
         let captured = if castle { None } else { self.state.mailbox[to] };
         let mut castling_perm = self.state.castle_perm;
 
+        let moved = MovedPiece {
+            from,
+            to: m.history_to_square(),
+            piece,
+        };
+        self.state.recent = [Some(moved), self.state.recent[0]];
+
         // from, to, and piece are valid unless this is a castling move,
         // as castling is encoded as king-captures-rook.
         // we sort out castling in a branch later, dw about it.
@@ -1072,6 +1079,11 @@ impl Board {
 
         self.state.ep_square = None;
         self.state.plies_from_null = 0;
+        // hack: for strict correctness we would write None to [0],
+        // and [0] to [1]. Null histories are OOD for continuation
+        // inputs, though, so we produce something as plausible as
+        // possible.
+        self.state.recent.swap(0, 1);
         self.side = self.side.flip();
         self.ply += 1;
         self.height += 1;
@@ -1099,6 +1111,7 @@ impl Board {
             plies_from_null,
             meta: masks,
             keys,
+            recent,
             ..
         } = self.history.last().expect("No move to unmake!");
 
@@ -1106,6 +1119,7 @@ impl Board {
         self.state.plies_from_null = *plies_from_null;
         self.state.meta = *masks;
         self.state.keys.zobrist = keys.zobrist;
+        self.state.recent = *recent;
 
         self.history.pop();
 

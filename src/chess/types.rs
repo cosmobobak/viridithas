@@ -7,6 +7,7 @@ use std::{
     str::FromStr,
 };
 
+use crate::nnue::network::MovedPiece;
 use crate::{
     chess::{
         piece::{Colour, Piece, PieceType},
@@ -467,6 +468,10 @@ pub struct State {
     pub mailbox: [Option<Piece>; 64],
     /// Zobrist hashes.
     pub keys: Keys,
+    /// The most recent pair of moves.
+    ///
+    /// [0] is more recent than [1].
+    pub recent: [Option<MovedPiece>; 2],
 }
 
 impl Default for State {
@@ -480,6 +485,7 @@ impl Default for State {
             meta: Meta::default(),
             bbs: PieceLayout::default(),
             keys: Keys::default(),
+            recent: [None; 2],
         }
     }
 }

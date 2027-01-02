@@ -8,7 +8,10 @@ use crate::{
         squareset::SquareSet,
         types::{File, Rank, Square},
     },
-    nnue::network::{MERGE_KING_PLANES, PAWN_TUPLE_FEATURES, PSQT_FEATURES, PsqtFeatureUpdate},
+    nnue::network::{
+        CONT_FEATURES, MERGE_KING_PLANES, MovedPiece, PAWN_TUPLE_FEATURES, PSQT_FEATURES,
+        PsqtFeatureUpdate,
+    },
 };
 
 /// wrapper to enforce bounds.
@@ -306,6 +309,44 @@ static ATTACK_INDEX: [[[u32; 2]; 12]; 12] = {
     dst
 };
 
+/// `MOVE_INDEX[piece][from][to]` gives the compressed feature index for a move.
+static MOVE_INDEX: [[[u16; 64]; 64]; 6] = {
+    let mut dst = [[[0; 64]; 64]; 6];
+    let mut next = 0;
+    cfor!(let mut piece = 0; piece < 6; piece += 1; {
+        cfor!(let mut from = 0; from < 64; from += 1; {
+            let sq = Square::new_clamped(from);
+            // everything is mover-relative.
+            let white = Piece::from_index(2 * piece).unwrap();
+            let attacks = attacks_by_type_slow(white, sq, SquareSet::EMPTY).inner();
+            let targets = match (piece, from / 8) {
+                // no pawn moves on backranks
+                (0, 0 | 7) => 0,
+                // add two forward-moves
+                (0, 1) => attacks | 0x10100 << from,
+                // add one forward-move
+                (0, _) => attacks | 0x100 << from,
+                // castling can always cause kings to land on C/G,
+                // or F/B under mirroring. This is bad encoding and
+                // should have been K×R.
+                (5, 0) => attacks | 0b0110_0110,
+                // everything else is handled fine by regular attack
+                // calculation.
+                _ => attacks,
+            };
+            // splat increasing indexes to LUT.
+            cfor!(let mut to = 0; to < 64; to += 1; {
+                if targets >> to & 1 != 0 {
+                    dst[piece as usize][from as usize][to] = next;
+                    next += 1;
+                }
+            });
+        });
+    });
+    assert!(next as usize * 4 == CONT_FEATURES);
+    dst
+};
+
 /// Compute an index from 0 to `THREAT_FEATURES` representing the given threat,
 /// for use in the NNUE feature transformer. Also returns a flag, `false` when
 /// the index is excluded from the feature-set. It is erroneous to use the idx
@@ -396,4 +437,16 @@ pub fn pawn_pawn_index(
     let idx = hi * (hi - 1) / 2 + lo;
     debug_assert!(usize::from(idx) < PAWN_TUPLE_FEATURES);
     idx
+}
+
+pub fn cont_index(colour: Colour, king: Square, ply: usize, mv: MovedPiece) -> usize {
+    let mover = mv.piece.colour();
+    let mut from = mv.from.relative_to(mover);
+    let mut to = mv.to.relative_to(mover);
+    if king.file() >= File::E {
+        from = from.flip_file();
+        to = to.flip_file();
+    }
+    let table = 2 * ply + usize::from(mover == colour);
+    table * (CONT_FEATURES / 4) + usize::from(MOVE_INDEX[mv.piece.piece_type()][from][to])
 }

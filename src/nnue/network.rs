@@ -1388,7 +1388,7 @@ impl BucketAccumulatorCache {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MovedPiece {
     pub from: Square,
     pub to: Square,
@@ -1842,6 +1842,20 @@ impl NNUEState {
             ]
         };
 
+        // Construct continuation indexes:
+        let cont = [stm, !stm].map(|colour| {
+            static NO_MOVE: Align<[i8; L0_OUT]> = Align([0; L0_OUT]);
+            let king = board.state.bbs.king_sq(colour);
+            std::array::from_fn(|ply| {
+                board.state.recent[ply].map_or(&NO_MOVE, |mv| {
+                    let row = feature::cont_index(colour, king, ply, mv);
+                    let row: &[i8; L0_OUT] = &nn.l0_cont.as_chunks().0[row];
+                    // SAFETY: l0_cont is 64-byte aligned, and rows are a multiple of 64 bytes.
+                    unsafe { &*std::ptr::from_ref(row).cast::<Align<[i8; L0_OUT]>>() }
+                })
+            })
+        });
+
         let mut l2_inputs = Align([0.0; L2_IN]);
         let mut l3_inputs = Align([0.0; L3_IN]);
 
@@ -1850,6 +1864,7 @@ impl NNUEState {
             ntm_psqt,
             stm_thrt,
             ntm_thrt,
+            cont,
             &nn.l1_weights[out],
             &nn.l1_bias[out],
             &mut l2_inputs,
