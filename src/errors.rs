@@ -152,6 +152,10 @@ pub enum PositionParseError {
     MissingPositionSpecifier,
     #[error("`position startpos` must be followed by `moves` or nothing, got \"{0}\"")]
     InvalidStartposSuffix(String),
+    #[error("`position frc <index>` must be followed by `moves` or nothing, got \"{0}\"")]
+    InvalidFrcSuffix(String),
+    #[error("`position dfrc <index>` must be followed by `moves` or nothing, got \"{0}\"")]
+    InvalidDfrcSuffix(String),
     #[error("unknown position specifier \"{0}\", expected fen, startpos, frc, or dfrc")]
     UnknownPositionSpecifier(String),
     #[error("`position frc` requires an index (0-959)")]

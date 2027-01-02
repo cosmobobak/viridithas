@@ -14,7 +14,7 @@ use std::{
     fmt::Display,
     io::Write as _,
     sync::{
-        Arc, Mutex, Once,
+        Mutex, Once,
         atomic::{self, AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -26,7 +26,7 @@ use crate::{
     bench::BENCH_POSITIONS,
     chess::{
         board::{
-            Board,
+            Board, Rules,
             movegen::{self, MoveList},
         },
         chessmove::Move,
@@ -39,7 +39,7 @@ use crate::{
     nnue::{self, network::NNUEParams},
     perft,
     search::{LMTable, adj_shuffle, parameters::Config, search_position},
-    searchinfo::{Control, SearchInfo},
+    searchinfo::{Control, SearchInfo, StdinQueue},
     tablebases, term,
     threadlocal::{ThreadData, make_thread_data},
     threadpool,
@@ -77,12 +77,12 @@ pub fn main_loop() -> Result<(), UciError> {
     let mut cache = Cache::new();
     cache.resize(UCI_DEFAULT_HASH_MEGABYTES * MEGABYTE, &worker_threads); // default hash size
 
-    let control = Arc::new(Control::default());
+    let control = Control::default();
     let nnue_params =
         NNUEParams::decompress_and_alloc().map_err(|e| UciError::NnueInit(e.to_string()))?;
 
-    let (stdin, stdin_reader_handle) = stdin_reader(Arc::clone(&control))?;
-    let stdin = Mutex::new(stdin);
+    let (stdin, stdin_reader_handle) = stdin_reader()?;
+    let stdin = Mutex::new(StdinQueue::new(stdin));
     let stopped = AtomicBool::new(false);
     let nodes = AtomicU64::new(0);
     let tbhits = AtomicU64::new(0);
@@ -144,8 +144,8 @@ pub fn main_loop() -> Result<(), UciError> {
                 );
                 println!("Contempt: {}", control.contempt.load(Ordering::SeqCst));
                 if arg == "ucidumpfull" {
-                    for (id, default) in Config::default().ids_with_values() {
-                        println!("{id}: {default}");
+                    for (id, value) in thread_data[0].info.conf.ids_with_values() {
+                        println!("{id}: {value}");
                     }
                 }
                 Ok(())
@@ -254,8 +254,8 @@ pub fn main_loop() -> Result<(), UciError> {
                         for t in &mut thread_data {
                             t.info.conf = conf.search_config.clone();
                             t.info.lm_table = LMTable::new(&t.info.conf);
-                            t.info.set_stdin(&stdin);
                         }
+                        thread_data[0].info.set_stdin(&stdin);
 
                         let chess960 = control.chess960.load(Ordering::Relaxed);
                         if chess960 != chess960_before {
@@ -263,11 +263,13 @@ pub fn main_loop() -> Result<(), UciError> {
                                 println!("info string Chess960 enabled, setting scharnagl #0");
                                 for t in &mut thread_data {
                                     t.board = Board::from_frc_idx(0);
+                                    t.nnue.reïnit_from(&t.board, t.nnue_params);
                                 }
                             } else {
                                 println!("info string Chess960 disabled, setting startpos");
                                 for t in &mut thread_data {
                                     t.board = Board::startpos();
+                                    t.nnue.reïnit_from(&t.board, t.nnue_params);
                                 }
                             }
                         }
@@ -277,14 +279,22 @@ pub fn main_loop() -> Result<(), UciError> {
                     Err(e) => Err(e.into()),
                 }
             }
-            input if is_cmd(input, "position") => thread_data
-                .iter_mut()
-                .try_for_each(|t| {
-                    parse_position(input, &mut t.board)?;
-                    t.nnue.reïnit_from(&t.board, t.nnue_params);
-                    Ok::<_, PositionParseError>(())
-                })
-                .map_err(Into::into),
+            input if is_cmd(input, "position") => {
+                let base_rules = if control.chess960.load(Ordering::SeqCst) {
+                    Rules::Chess960
+                } else {
+                    Rules::Classical
+                };
+                let mut new_board = Board::empty(base_rules);
+                parse_position(input, &mut new_board)
+                    .map(|()| {
+                        for t in &mut thread_data {
+                            t.board = new_board.clone();
+                            t.nnue.reïnit_from(&t.board, t.nnue_params);
+                        }
+                    })
+                    .map_err(Into::into)
+            }
             input if is_cmd(input, "go perft") || is_cmd(input, "perft") => {
                 parse_perft(thread_data.first_mut(), input)
             }
@@ -321,17 +331,24 @@ pub fn main_loop() -> Result<(), UciError> {
                 if command.contains('/')
                     && let Ok(fen) = Fen::parse_relaxed(command)
                 {
-                    for t in &mut thread_data {
-                        t.board.set_from_fen(&fen);
-                        for tok in command.split_whitespace() {
-                            if let Ok(mv) =
-                                t.board.parse_uci(tok).or_else(|_| t.board.parse_san(tok))
-                            {
-                                t.board.make_move_simple(mv);
-                                t.board.zero_height();
-                            }
+                    let base_rules = if control.chess960.load(Ordering::SeqCst) {
+                        Rules::Chess960
+                    } else {
+                        Rules::Classical
+                    };
+                    let mut new_board = Board::empty(base_rules);
+                    new_board.set_from_fen(&fen);
+                    for tok in command.split_whitespace() {
+                        if let Ok(mv) =
+                            new_board.parse_uci(tok).or_else(|_| new_board.parse_san(tok))
+                        {
+                            new_board.make_move_simple(mv);
+                            new_board.zero_height();
                         }
-                        t.board.zero_height();
+                    }
+                    new_board.zero_height();
+                    for t in &mut thread_data {
+                        t.board = new_board.clone();
                         t.nnue.reïnit_from(&t.board, t.nnue_params);
                     }
                     Ok(())
@@ -339,17 +356,24 @@ pub fn main_loop() -> Result<(), UciError> {
                 } else if let Some(first_40) = command.get(..command.len().min(40))
                     && let Ok(quick) = Quick::parse(first_40)
                 {
-                    for t in &mut thread_data {
-                        t.board.set_from_quick(&quick);
-                        for tok in command.split_whitespace() {
-                            if let Ok(mv) =
-                                t.board.parse_uci(tok).or_else(|_| t.board.parse_san(tok))
-                            {
-                                t.board.make_move_simple(mv);
-                                t.board.zero_height();
-                            }
+                    let base_rules = if control.chess960.load(Ordering::SeqCst) {
+                        Rules::Chess960
+                    } else {
+                        Rules::Classical
+                    };
+                    let mut new_board = Board::empty(base_rules);
+                    new_board.set_from_quick(&quick);
+                    for tok in command.split_whitespace() {
+                        if let Ok(mv) =
+                            new_board.parse_uci(tok).or_else(|_| new_board.parse_san(tok))
+                        {
+                            new_board.make_move_simple(mv);
+                            new_board.zero_height();
                         }
-                        t.board.zero_height();
+                    }
+                    new_board.zero_height();
+                    for t in &mut thread_data {
+                        t.board = new_board.clone();
                         t.nnue.reïnit_from(&t.board, t.nnue_params);
                     }
                     Ok(())
@@ -395,7 +419,7 @@ pub fn main_loop() -> Result<(), UciError> {
     if stdin_reader_handle.is_finished() {
         stdin_reader_handle
             .join()
-            .map_err(|_| UciError::Thread("stdin reader thread panicked".to_string()))??;
+            .map_err(|_| UciError::Thread("stdin reader thread panicked".to_string()))?;
     }
 
     #[cfg(feature = "stats")]
@@ -444,6 +468,11 @@ fn parse_position(text: &str, pos: &mut Board) -> Result<(), PositionParseError>
             return Err(PositionParseError::FrcIndexOutOfRange(index as u32));
         }
         pos.set_frc_idx(index);
+        if let Some(moves) = parts.next()
+            && moves != "moves"
+        {
+            return Err(PositionParseError::InvalidFrcSuffix(moves.into()));
+        }
     } else if determiner == "dfrc" {
         let index_str = parts.next().ok_or(PositionParseError::MissingDfrcIndex)?;
         let index: usize = index_str
@@ -457,6 +486,11 @@ fn parse_position(text: &str, pos: &mut Board) -> Result<(), PositionParseError>
             return Err(PositionParseError::DfrcIndexOutOfRange(index as u32));
         }
         pos.set_dfrc_idx(index);
+        if let Some(moves) = parts.next()
+            && moves != "moves"
+        {
+            return Err(PositionParseError::InvalidDfrcSuffix(moves.into()));
+        }
     } else if determiner == "fen" {
         let mut fen_str = String::new();
         for part in &mut parts {
@@ -515,7 +549,7 @@ fn parse_go(text: &str, pos: &Board, control: &Control) -> Result<Limits, GoPars
             "mate" => {
                 let mate_distance: usize = go_part_parse("mate", parts.next())?;
                 // gives padding when we're giving mate, but whatever
-                mate = Some(mate_distance * 2);
+                mate = Some(mate_distance.saturating_mul(2));
             }
             "nodes" => nodes = Some(go_part_parse("nodes", parts.next())?),
             // "ponder" => ponder = true,
@@ -638,40 +672,83 @@ struct SetOptions {
     pub threads: usize,
 }
 
+fn next_ascii_token(s: &str) -> Option<(&str, &str)> {
+    let trimmed = s.trim_ascii_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let end = trimmed
+        .as_bytes()
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .unwrap_or(trimmed.len());
+    Some((&trimmed[..end], &trimmed[end..]))
+}
+
+fn next_ascii_token_offset(s: &str, from: usize) -> Option<(usize, usize)> {
+    let bytes = s.as_bytes();
+    let mut start = from;
+    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    if start >= bytes.len() {
+        return None;
+    }
+    let mut end = start;
+    while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
+        end += 1;
+    }
+    Some((start, end))
+}
+
 #[allow(clippy::too_many_lines)]
 fn parse_setoption(
     text: &str,
     pre_config: SetOptions,
     control: &Control,
 ) -> Result<SetOptions, SetOptionParseError> {
-    let mut parts = text.split_ascii_whitespace();
     // Skip "setoption"
-    let _ = parts.next();
-    let name_part = parts
-        .next()
-        .ok_or(SetOptionParseError::MissingNameKeyword)?;
-    if name_part != "name" {
+    let (_, rest) = next_ascii_token(text).ok_or(SetOptionParseError::MissingNameKeyword)?;
+    let (name_part, rest) =
+        next_ascii_token(rest).ok_or(SetOptionParseError::MissingNameKeyword)?;
+    if !name_part.eq_ignore_ascii_case("name") {
         return Err(SetOptionParseError::ExpectedNameKeyword(
             name_part.to_string(),
         ));
     }
-    let opt_name = parts.next().ok_or(SetOptionParseError::MissingOptionName)?;
-    let value_part = parts
-        .next()
-        .ok_or_else(|| SetOptionParseError::ExpectedValueKeyword(String::new()))?;
-    if value_part != "value" {
+    let after_name = rest.trim_ascii();
+    let Some((_, first_end)) = next_ascii_token_offset(after_name, 0) else {
+        return Err(SetOptionParseError::MissingOptionName);
+    };
+    let second_tok = next_ascii_token_offset(after_name, first_end).map(|(s, e)| &after_name[s..e]);
+    let mut value_split = None;
+    let mut pos = first_end;
+    while let Some((s, e)) = next_ascii_token_offset(after_name, pos) {
+        if after_name[s..e].eq_ignore_ascii_case("value") {
+            value_split = Some((after_name[..s].trim_ascii(), after_name[e..].trim_ascii()));
+            break;
+        }
+        pos = e;
+    }
+    let Some((opt_name, opt_value)) = value_split else {
         return Err(SetOptionParseError::ExpectedValueKeyword(
-            value_part.to_string(),
+            second_tok.unwrap_or("").to_string(),
+        ));
+    };
+    let mut out = pre_config;
+    if opt_name.eq_ignore_ascii_case("SyzygyPath") {
+        tablebases::probe::init(opt_value, control);
+        return Ok(out);
+    }
+    if opt_value.is_empty() {
+        return Err(SetOptionParseError::MissingOptionValue(
+            opt_name.to_string(),
         ));
     }
-    let opt_value = parts
-        .next()
-        .ok_or_else(|| SetOptionParseError::MissingOptionValue(opt_name.to_string()))?;
-    let mut out = pre_config;
     let id_parser_pairs = out.search_config.ids_with_parsers();
     let mut found_match = false;
     for (param_name, mut parser) in id_parser_pairs {
-        if param_name == opt_name {
+        if param_name.eq_ignore_ascii_case(opt_name) {
             let res = parser(opt_value);
             if let Err(e) = res {
                 return Err(SetOptionParseError::InvalidTuningParam {
@@ -686,164 +763,144 @@ fn parse_setoption(
     if found_match {
         return Ok(out);
     }
-    match opt_name {
-        "Hash" => {
-            let value: usize =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidIntValue {
-                        name: "Hash".to_string(),
-                        source: e,
-                    })?;
-            if !(value > 0 && value <= UCI_MAX_HASH_MEGABYTES) {
-                return Err(SetOptionParseError::ValueOutOfRange {
+    if opt_name.eq_ignore_ascii_case("Hash") {
+        let value: usize =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidIntValue {
                     name: "Hash".to_string(),
-                    lo: 1,
-                    #[expect(clippy::cast_possible_wrap)]
-                    hi: UCI_MAX_HASH_MEGABYTES as i64,
-                    #[expect(clippy::cast_possible_wrap)]
-                    got: value as i64,
-                });
-            }
-            out.hash_mb = value;
+                    source: e,
+                })?;
+        if !(value > 0 && value <= UCI_MAX_HASH_MEGABYTES) {
+            return Err(SetOptionParseError::ValueOutOfRange {
+                name: "Hash".to_string(),
+                lo: 1,
+                #[expect(clippy::cast_possible_wrap)]
+                hi: UCI_MAX_HASH_MEGABYTES as i64,
+                #[expect(clippy::cast_possible_wrap)]
+                got: value as i64,
+            });
         }
-        "Threads" => {
-            let value: usize =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidIntValue {
-                        name: "Threads".to_string(),
-                        source: e,
-                    })?;
-            if !(value > 0 && value <= UCI_MAX_THREADS) {
-                return Err(SetOptionParseError::ValueOutOfRange {
+        out.hash_mb = value;
+    } else if opt_name.eq_ignore_ascii_case("Threads") {
+        let value: usize =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidIntValue {
                     name: "Threads".to_string(),
-                    lo: 1,
-                    #[expect(clippy::cast_possible_wrap)]
-                    hi: UCI_MAX_THREADS as i64,
-                    #[expect(clippy::cast_possible_wrap)]
-                    got: value as i64,
-                });
-            }
-            out.threads = value;
+                    source: e,
+                })?;
+        if !(value > 0 && value <= UCI_MAX_THREADS) {
+            return Err(SetOptionParseError::ValueOutOfRange {
+                name: "Threads".to_string(),
+                lo: 1,
+                #[expect(clippy::cast_possible_wrap)]
+                hi: UCI_MAX_THREADS as i64,
+                #[expect(clippy::cast_possible_wrap)]
+                got: value as i64,
+            });
         }
-        "PrettyPrint" => {
-            let value: bool =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidBoolValue {
-                        name: "PrettyPrint".to_string(),
-                        source: e,
-                    })?;
-            control.pretty_print.store(value, Ordering::SeqCst);
-        }
-        "Ponder" => {
-            let value: bool =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidBoolValue {
-                        name: "Ponder".to_string(),
-                        source: e,
-                    })?;
-            control.ponder.store(value, Ordering::SeqCst);
-        }
-        "SyzygyPath" => {
-            let path = opt_value.to_string();
-            tablebases::probe::init(&path, control);
-        }
-        "SyzygyProbeLimit" => {
-            let value: u8 =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidIntValue {
-                        name: "SyzygyProbeLimit".to_string(),
-                        source: e,
-                    })?;
-            if value > 7 {
-                return Err(SetOptionParseError::ValueOutOfRange {
+        out.threads = value;
+    } else if opt_name.eq_ignore_ascii_case("PrettyPrint") {
+        let value: bool =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidBoolValue {
+                    name: "PrettyPrint".to_string(),
+                    source: e,
+                })?;
+        control.pretty_print.store(value, Ordering::SeqCst);
+    } else if opt_name.eq_ignore_ascii_case("Ponder") {
+        let value: bool =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidBoolValue {
+                    name: "Ponder".to_string(),
+                    source: e,
+                })?;
+        control.ponder.store(value, Ordering::SeqCst);
+    } else if opt_name.eq_ignore_ascii_case("SyzygyProbeLimit") {
+        let value: u8 =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidIntValue {
                     name: "SyzygyProbeLimit".to_string(),
-                    lo: 0,
-                    hi: 7,
-                    got: i64::from(value),
-                });
-            }
-            control.syzygy_probe_limit.store(value, Ordering::SeqCst);
+                    source: e,
+                })?;
+        if value > 7 {
+            return Err(SetOptionParseError::ValueOutOfRange {
+                name: "SyzygyProbeLimit".to_string(),
+                lo: 0,
+                hi: 7,
+                got: i64::from(value),
+            });
         }
-        "SyzygyProbeDepth" => {
-            let value: i32 =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidIntValue {
-                        name: "SyzygyProbeDepth".to_string(),
-                        source: e,
-                    })?;
-            if !(1..=100).contains(&value) {
-                return Err(SetOptionParseError::ValueOutOfRange {
+        control.syzygy_probe_limit.store(value, Ordering::SeqCst);
+    } else if opt_name.eq_ignore_ascii_case("SyzygyProbeDepth") {
+        let value: i32 =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidIntValue {
                     name: "SyzygyProbeDepth".to_string(),
-                    lo: 1,
-                    hi: 100,
-                    got: i64::from(value),
-                });
-            }
-            control.syzygy_probe_depth.store(value, Ordering::SeqCst);
+                    source: e,
+                })?;
+        if !(1..=100).contains(&value) {
+            return Err(SetOptionParseError::ValueOutOfRange {
+                name: "SyzygyProbeDepth".to_string(),
+                lo: 1,
+                hi: 100,
+                got: i64::from(value),
+            });
         }
-        "Contempt" => {
-            let value: i32 =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidIntValue {
-                        name: "Contempt".to_string(),
-                        source: e,
-                    })?;
-            if !(-10000..=10000).contains(&value) {
-                return Err(SetOptionParseError::ValueOutOfRange {
+        control.syzygy_probe_depth.store(value, Ordering::SeqCst);
+    } else if opt_name.eq_ignore_ascii_case("Contempt") {
+        let value: i32 =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidIntValue {
                     name: "Contempt".to_string(),
-                    lo: -10000,
-                    hi: 10000,
-                    got: i64::from(value),
-                });
-            }
-            control.contempt.store(value, Ordering::SeqCst);
+                    source: e,
+                })?;
+        if !(-10000..=10000).contains(&value) {
+            return Err(SetOptionParseError::ValueOutOfRange {
+                name: "Contempt".to_string(),
+                lo: -10000,
+                hi: 10000,
+                got: i64::from(value),
+            });
         }
-        "UCI_Chess960" => {
-            let val: bool =
-                opt_value
-                    .parse()
-                    .map_err(|e| SetOptionParseError::InvalidBoolValue {
-                        name: "UCI_Chess960".to_string(),
-                        source: e,
-                    })?;
-            control.chess960.store(val, Ordering::SeqCst);
-        }
-        _ => {
-            eprintln!("info string ignoring option {opt_name}, type \"uci\" for a list of options");
-        }
+        control.contempt.store(value, Ordering::SeqCst);
+    } else if opt_name.eq_ignore_ascii_case("UCI_Chess960") {
+        let val: bool =
+            opt_value
+                .parse()
+                .map_err(|e| SetOptionParseError::InvalidBoolValue {
+                    name: "UCI_Chess960".to_string(),
+                    source: e,
+                })?;
+        control.chess960.store(val, Ordering::SeqCst);
+    } else {
+        eprintln!("info string ignoring option {opt_name}, type \"uci\" for a list of options");
     }
     Ok(out)
 }
 
-type StdinReader = (
-    mpsc::Receiver<String>,
-    std::thread::JoinHandle<Result<(), UciError>>,
-);
+type StdinReader = (mpsc::Receiver<String>, std::thread::JoinHandle<()>);
 
-fn stdin_reader(control: Arc<Control>) -> Result<StdinReader, std::io::Error> {
+fn stdin_reader() -> Result<StdinReader, std::io::Error> {
     let (sender, receiver) = mpsc::channel();
     let handle = std::thread::Builder::new()
         .name("stdin-reader".into())
-        .spawn(move || stdin_reader_worker(sender, &control))?;
+        .spawn(move || stdin_reader_worker(sender))?;
     Ok((receiver, handle))
 }
 
-fn stdin_reader_worker(sender: mpsc::Sender<String>, control: &Control) -> Result<(), UciError> {
+fn stdin_reader_worker(sender: mpsc::Sender<String>) {
     let mut linebuf = String::with_capacity(128);
     while let Ok(bytes) = std::io::stdin().read_line(&mut linebuf) {
         if bytes == 0 {
-            // EOF
-            sender
-                .send("quit".into())
-                .map_err(|e| UciError::Thread(e.to_string()))?;
-            control.quit.store(true, Ordering::SeqCst);
+            // EOF: enqueue quit so queued commands drain before exiting (and active searches stop).
+            let _ = sender.send("quit".into());
             break;
         }
         let cmd = linebuf.trim();
@@ -851,9 +908,9 @@ fn stdin_reader_worker(sender: mpsc::Sender<String>, control: &Control) -> Resul
             linebuf.clear();
             continue;
         }
-        sender
-            .send(cmd.to_owned())
-            .map_err(|e| UciError::Thread(e.to_string()))?;
+        if sender.send(cmd.to_owned()).is_err() {
+            break;
+        }
         if !STDIN_READER_THREAD_KEEP_RUNNING.load(atomic::Ordering::SeqCst) {
             break;
         }
@@ -861,8 +918,6 @@ fn stdin_reader_worker(sender: mpsc::Sender<String>, control: &Control) -> Resul
     }
 
     std::mem::drop(sender);
-
-    Ok(())
 }
 
 fn print_uci_response(info: &SearchInfo, full: bool) {
@@ -1053,6 +1108,10 @@ fn block_perft(depth: usize, pos: &mut Board) {
 
 fn divide_perft(depth: usize, pos: &mut Board) {
     #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    if depth == 0 {
+        println!("info depth 0 nodes 1 time 0 nps 0");
+        return;
+    }
     let start_time = Instant::now();
     let mut nodes = 0;
     let mut ml = MoveList::new();
@@ -1082,8 +1141,116 @@ fn do_newgame(
 ) -> Result<(), UciError> {
     cache.clear(pool);
     for t in thread_data {
+        let rules = if t.info.control.chess960.load(Ordering::SeqCst) {
+            Rules::Chess960
+        } else {
+            Rules::Classical
+        };
+        t.board = Board::empty(rules);
         parse_position("position startpos\n", &mut t.board)?;
+        t.nnue.reïnit_from(&t.board, t.nnue_params);
         t.clear_tables();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn parse_position_frc_and_dfrc_with_moves() {
+        let mut board = Board::startpos();
+        parse_position("position frc 0 moves g2g4", &mut board).unwrap();
+        assert_eq!(board.rules(), Rules::Chess960);
+        assert_eq!(board.ply(), 1);
+
+        let mut dfrc_board = Board::startpos();
+        parse_position("position dfrc 0 moves g2g4", &mut dfrc_board).unwrap();
+        assert_eq!(dfrc_board.rules(), Rules::Chess960);
+        assert_eq!(dfrc_board.ply(), 1);
+
+        let err = parse_position("position frc 0 bogus", &mut board).unwrap_err();
+        assert_eq!(
+            err,
+            PositionParseError::InvalidFrcSuffix("bogus".to_string())
+        );
+
+        let err = parse_position("position dfrc 0 bogus", &mut board).unwrap_err();
+        assert_eq!(
+            err,
+            PositionParseError::InvalidDfrcSuffix("bogus".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_setoption_spaces_empty_syzygy_and_case_insensitive() {
+        let control = Control::default();
+        let make_opts = || SetOptions {
+            search_config: Config::default(),
+            hash_mb: 16,
+            threads: 1,
+        };
+
+        parse_setoption(
+            "setoption name SyzygyPath value /tmp/path with spaces/tb",
+            make_opts(),
+            &control,
+        )
+        .unwrap();
+
+        parse_setoption("setoption name SyzygyPath value", make_opts(), &control).unwrap();
+
+        let opts = parse_setoption("setoption NAME hash VALUE 32", make_opts(), &control).unwrap();
+        assert_eq!(opts.hash_mb, 32);
+
+        parse_setoption(
+            "setoption name uci_chess960 value true",
+            make_opts(),
+            &control,
+        )
+        .unwrap();
+        assert!(control.chess960.load(Ordering::SeqCst));
+
+        let err = parse_setoption("setoption name Hash value", make_opts(), &control)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err,
+            SetOptionParseError::MissingOptionValue("Hash".to_string())
+        );
+
+        parse_setoption(
+            "setoption name Move Overhead value 10",
+            make_opts(),
+            &control,
+        )
+        .unwrap();
+
+        let err = parse_setoption("setoption name Hash 32", make_opts(), &control)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err,
+            SetOptionParseError::ExpectedValueKeyword("32".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_go_mate_overflow_saturates() {
+        let control = Control::default();
+        let limits = parse_go(
+            &format!("go mate {}", usize::MAX),
+            &Board::startpos(),
+            &control,
+        )
+        .unwrap();
+        assert!(
+            limits
+                .iter()
+                .any(|l| matches!(l, SearchLimit::Mate { ply } if *ply == usize::MAX))
+        );
+        assert_eq!(control.go_mate_max_depth.load(Ordering::SeqCst), usize::MAX);
+    }
 }
