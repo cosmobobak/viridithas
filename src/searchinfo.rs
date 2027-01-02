@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::sync::{
-    Mutex, RwLock,
-    atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize, Ordering},
-    mpsc,
+use std::{
+    collections::VecDeque,
+    io::Write as _,
+    sync::{
+        Mutex, RwLock,
+        atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 use crate::{
@@ -32,8 +36,8 @@ pub struct SearchInfo<'a> {
     pub control: &'a Control,
     /// The highest depth reached (selective depth).
     pub seldepth: i32,
-    /// A handle to a receiver for stdin.
-    pub stdin_rx: Option<&'a Mutex<mpsc::Receiver<String>>>,
+    /// A handle to a buffered stdin command queue.
+    pub stdin_rx: Option<&'a Mutex<StdinQueue>>,
     /// Whether to print the search info to stdout.
     pub print_to_stdout: bool,
     /// Search parameters.
@@ -59,6 +63,43 @@ pub struct SearchInfo<'a> {
     /// The number of fail-highs that occurred on a given ply in quiescence search.
     #[cfg(feature = "stats")]
     pub qfailhigh_index: [u64; MAX_POSITION_MOVES],
+}
+
+/// Buffered stdin command queue shared between the UCI main loop and in-search checkups.
+#[derive(Debug)]
+pub struct StdinQueue {
+    pending: VecDeque<String>,
+    rx: mpsc::Receiver<String>,
+}
+
+impl StdinQueue {
+    /// Create a new queue backed by `rx`.
+    pub const fn new(rx: mpsc::Receiver<String>) -> Self {
+        Self {
+            pending: VecDeque::new(),
+            rx,
+        }
+    }
+
+    /// Blocking receive for the main UCI loop, draining queued commands first in FIFO order.
+    pub fn recv(&mut self) -> Result<String, mpsc::RecvError> {
+        if let Some(cmd) = self.pending.pop_front() {
+            return Ok(cmd);
+        }
+        self.rx.recv()
+    }
+
+    /// Non-blocking pop from the front of the logical command stream (`pending` ++ `rx`).
+    pub fn try_pop_front(&mut self) -> Option<String> {
+        self.pending
+            .pop_front()
+            .or_else(|| self.rx.try_recv().ok())
+    }
+
+    /// Re-queue an unconsumed command back at the front of `pending` to preserve FIFO order.
+    pub fn push_front(&mut self, cmd: String) {
+        self.pending.push_front(cmd);
+    }
 }
 
 #[derive(Debug)]
@@ -152,35 +193,49 @@ impl<'a> SearchInfo<'a> {
         }
     }
 
-    pub fn set_stdin(&mut self, stdin_rx: &'a Mutex<mpsc::Receiver<String>>) {
+    pub fn set_stdin(&mut self, stdin_rx: &'a Mutex<StdinQueue>) {
         self.stdin_rx = Some(stdin_rx);
     }
 
     pub fn check_up(&self) -> bool {
-        let already_stopped = self.stopped.load(Ordering::SeqCst);
-        if already_stopped {
+        if self.stopped.load(Ordering::SeqCst) {
             return true;
         }
-        let res = self.clock.check_up(self.stopped, self.nodes.get_global());
-        if let Some(Ok(cmd)) = self.stdin_rx.map(|m| m.lock().unwrap().try_recv()) {
-            let cmd = cmd.trim();
-            // TODO: reïmplement Ponder.
-            // if cmd == "ponderhit" {
-            //     println!("info string limit was {:?}", self.clock.limit());
-            //     let unpondering_limit = self.clock.limit().clone().from_pondering();
-            //     println!("info string unpondering limit is {unpondering_limit:?}");
-            //     self.clock.set_limit(unpondering_limit);
-            //     self.clock.start();
-            //     return self.clock.check_up(self.stopped, self.nodes.get_global());
-            // }
-            self.stopped.store(true, Ordering::SeqCst);
-            if cmd == "quit" {
-                self.control.quit.store(true, Ordering::SeqCst);
-            }
-            true
-        } else {
-            res
+        if self.clock.check_up(self.stopped, self.nodes.get_global()) {
+            return true;
         }
+        if let Some(stdin) = self.stdin_rx
+            && let Ok(mut queue) = stdin.lock()
+        {
+            while let Some(raw_cmd) = queue.try_pop_front() {
+                let cmd = raw_cmd.trim();
+                if cmd.is_empty() {
+                    continue;
+                }
+                if cmd == "isready" {
+                    println!("readyok");
+                    let _ = std::io::stdout().flush();
+                    continue;
+                }
+                // TODO: reïmplement Ponder.
+                // if cmd == "ponderhit" {
+                //     println!("info string limit was {:?}", self.clock.limit());
+                //     let unpondering_limit = self.clock.limit().clone().from_pondering();
+                //     println!("info string unpondering limit is {unpondering_limit:?}");
+                //     self.clock.set_limit(unpondering_limit);
+                //     self.clock.start();
+                //     return self.clock.check_up(self.stopped, self.nodes.get_global());
+                // }
+                self.stopped.store(true, Ordering::SeqCst);
+                if cmd == "quit" {
+                    self.control.quit.store(true, Ordering::SeqCst);
+                } else if cmd != "stop" {
+                    queue.push_front(raw_cmd);
+                }
+                return true;
+            }
+        }
+        false
     }
 
     pub fn skip_print(&self) -> bool {
@@ -428,5 +483,76 @@ mod tests {
         assert_eq!(value, -mate_in(3)); // 3 ply because we're mating.
 
         drop(guard);
+    }
+
+    #[test]
+    fn check_up_handles_isready_without_stopping() {
+        use super::{SearchInfo, StdinQueue};
+        use std::sync::{Mutex, atomic::Ordering, mpsc};
+
+        let stopped = AtomicBool::new(false);
+        let nodes = AtomicU64::new(0);
+        let tbhits = AtomicU64::new(0);
+        let control = Control::default();
+        let (tx, rx) = mpsc::channel();
+        let queue = Mutex::new(StdinQueue::new(rx));
+        let mut info = SearchInfo::new(&stopped, &nodes, &tbhits, &control);
+        info.set_stdin(&queue);
+
+        tx.send("isready".to_string()).unwrap();
+
+        assert!(!info.check_up());
+        assert!(!stopped.load(Ordering::SeqCst));
+        assert!(!control.quit.load(Ordering::SeqCst));
+        assert!(queue.lock().unwrap().try_pop_front().is_none());
+    }
+
+    #[test]
+    fn check_up_preserves_non_stop_commands_in_fifo_order() {
+        use super::{SearchInfo, StdinQueue};
+        use std::sync::{Mutex, atomic::Ordering, mpsc};
+
+        let stopped = AtomicBool::new(false);
+        let nodes = AtomicU64::new(0);
+        let tbhits = AtomicU64::new(0);
+        let control = Control::default();
+        let (tx, rx) = mpsc::channel();
+        let queue = Mutex::new(StdinQueue::new(rx));
+        let mut info = SearchInfo::new(&stopped, &nodes, &tbhits, &control);
+        info.set_stdin(&queue);
+
+        tx.send("isready".to_string()).unwrap();
+        tx.send("position startpos moves e2e4".to_string()).unwrap();
+        tx.send("go depth 1".to_string()).unwrap();
+
+        assert!(info.check_up());
+        assert!(stopped.load(Ordering::SeqCst));
+        assert!(!control.quit.load(Ordering::SeqCst));
+
+        let mut locked = queue.lock().unwrap();
+        assert_eq!(locked.recv().unwrap(), "position startpos moves e2e4");
+        assert_eq!(locked.recv().unwrap(), "go depth 1");
+    }
+
+    #[test]
+    fn check_up_does_not_consume_stdin_when_clock_already_expired() {
+        use super::{SearchInfo, StdinQueue};
+        use std::sync::{Mutex, atomic::Ordering, mpsc};
+
+        let stopped = AtomicBool::new(false);
+        let nodes = AtomicU64::new(10);
+        let tbhits = AtomicU64::new(0);
+        let control = Control::default();
+        let (tx, rx) = mpsc::channel();
+        let queue = Mutex::new(StdinQueue::new(rx));
+        let mut info = SearchInfo::new(&stopped, &nodes, &tbhits, &control);
+        info.clock = TimeManager::default_with_limit(SearchLimit::Nodes(5));
+        info.set_stdin(&queue);
+
+        tx.send("ucinewgame".to_string()).unwrap();
+
+        assert!(info.check_up());
+        assert!(stopped.load(Ordering::SeqCst));
+        assert_eq!(queue.lock().unwrap().recv().unwrap(), "ucinewgame");
     }
 }
