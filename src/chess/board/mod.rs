@@ -410,6 +410,9 @@ impl Board {
     // NOTE: Mutable operations like this are basically awful and should be removed or made private.
     pub fn set_from_fen(&mut self, fen: &Fen) {
         self.reset();
+        if fen.castling.is_nonclassical(&fen.board) {
+            self.rules = Rules::Chess960;
+        }
 
         self.state.bbs = fen.board;
 
@@ -463,6 +466,9 @@ impl Board {
 
     pub fn set_from_quick(&mut self, quick: &Quick) {
         self.reset();
+        if quick.rights.is_nonclassical(&quick.board) {
+            self.rules = Rules::Chess960;
+        }
 
         self.state.bbs = quick.board;
 
@@ -1216,9 +1222,15 @@ impl Board {
         if !(b'1'..=b'8').contains(&san_bytes[3]) {
             return Err(InvalidToSquareRank(san_bytes[3] as char));
         }
-        if san_bytes.len() == 5 && !b"nbrqk".contains(&san_bytes[4]) {
-            return Err(InvalidPromotionPiece(san_bytes[4] as char));
-        }
+        let expected_promo = if san_bytes.len() == 5 {
+            let promo = san_bytes[4].to_ascii_lowercase();
+            if !b"nbrq".contains(&promo) {
+                return Err(InvalidPromotionPiece(san_bytes[4] as char));
+            }
+            Some(promo as char)
+        } else {
+            None
+        };
 
         let from = Square::from_rank_file(
             Rank::from_index(san_bytes[1] - b'1').ok_or(Unknown)?,
@@ -1235,11 +1247,11 @@ impl Board {
                 let m_to = if self.rules == Rules::Classical && m.is_castle() {
                     // if we're in normal UCI mode, we'll rework our castling moves into the
                     // standard format.
-                    match m.to() {
-                        Square::A1 => Square::C1,
-                        Square::H1 => Square::G1,
-                        Square::A8 => Square::C8,
-                        Square::H8 => Square::G8,
+                    match (m.from(), m.to()) {
+                        (Square::E1, Square::A1) => Square::C1,
+                        (Square::E1, Square::H1) => Square::G1,
+                        (Square::E8, Square::A8) => Square::C8,
+                        (Square::E8, Square::H8) => Square::G8,
                         _ => m.to(),
                     }
                 } else {
@@ -1247,9 +1259,7 @@ impl Board {
                 };
                 m.from() == from
                     && m_to == to
-                    && (san_bytes.len() == 4
-                        || m.promotion_type().and_then(PieceType::promo_char).unwrap()
-                            == san_bytes[4] as char)
+                    && m.promotion_type().and_then(PieceType::promo_char) == expected_promo
             })
             .ok_or_else(|| IllegalMove(uci.to_string()))
     }
@@ -1607,6 +1617,27 @@ impl Display for Board {
         write!(f, " ")?;
         if self.state.castle_perm == CastlingRights::default() {
             write!(f, "-")?;
+        } else if self.rules == Rules::Chess960
+            || self.state.castle_perm.is_nonclassical(&self.state.bbs)
+        {
+            for file in [
+                self.state.castle_perm.kside(Colour::White),
+                self.state.castle_perm.qside(Colour::White),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                write!(f, "{}", (b'A' + file as u8) as char)?;
+            }
+            for file in [
+                self.state.castle_perm.kside(Colour::Black),
+                self.state.castle_perm.qside(Colour::Black),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                write!(f, "{}", (b'a' + file as u8) as char)?;
+            }
         } else {
             for (_, ch) in [
                 self.state.castle_perm.kside(Colour::White),
@@ -2061,6 +2092,99 @@ mod tests {
                 }
                 verify_gives_check(&mut board, 2);
             }
+        }
+    }
+
+    #[test]
+    fn parse_uci_promotion_validation() {
+        use crate::{chess::piece::PieceType, errors::MoveParseError};
+
+        let start = Board::startpos();
+        assert!(matches!(
+            start.parse_uci("e2e4q"),
+            Err(MoveParseError::IllegalMove(_))
+        ));
+        assert!(matches!(
+            start.parse_uci("g1f3n"),
+            Err(MoveParseError::IllegalMove(_))
+        ));
+        assert_eq!(
+            start.parse_uci("e2e4k"),
+            Err(MoveParseError::InvalidPromotionPiece('k'))
+        );
+
+        let castle_board = Board::from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1").unwrap();
+        assert!(matches!(
+            castle_board.parse_uci("e1g1q"),
+            Err(MoveParseError::IllegalMove(_))
+        ));
+        let castle = castle_board.parse_uci("e1g1").unwrap();
+        assert!(castle.is_castle());
+
+        let promo_board = Board::from_fen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+        assert!(matches!(
+            promo_board.parse_uci("a7a8"),
+            Err(MoveParseError::IllegalMove(_))
+        ));
+        assert_eq!(
+            promo_board.parse_uci("a7a8k"),
+            Err(MoveParseError::InvalidPromotionPiece('k'))
+        );
+        assert_eq!(
+            promo_board.parse_uci("a7a8q").unwrap().promotion_type(),
+            Some(PieceType::Queen)
+        );
+        assert_eq!(
+            promo_board.parse_uci("a7a8Q").unwrap().promotion_type(),
+            Some(PieceType::Queen)
+        );
+        assert_eq!(
+            promo_board.parse_uci("a7a8n").unwrap().promotion_type(),
+            Some(PieceType::Knight)
+        );
+    }
+
+    #[test]
+    fn set_from_fen_upgrades_nonclassical_to_chess960() {
+        use crate::chess::fen::Fen;
+
+        let mut board = Board::startpos();
+        let fen = Fen::parse("1r2k1r1/pppppppp/8/8/8/8/PPPPPPPP/1R2K1R1 w BGbg - 0 1").unwrap();
+        board.set_from_fen(&fen);
+
+        assert_eq!(board.rules(), Rules::Chess960);
+        let displayed = board.to_string();
+        assert_eq!(
+            displayed,
+            "1r2k1r1/pppppppp/8/8/8/8/PPPPPPPP/1R2K1R1 w GBgb - 0 1"
+        );
+        assert_eq!(Fen::parse(&displayed).unwrap().castling, fen.castling);
+
+        let kside_castle = Move::new_with_flags(Square::E1, Square::G1, MoveFlags::Castle);
+        let qside_castle = Move::new_with_flags(Square::E1, Square::B1, MoveFlags::Castle);
+        assert_eq!(kside_castle.display(board.rules()).to_string(), "e1g1");
+        assert_eq!(qside_castle.display(board.rules()).to_string(), "e1b1");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // too slow.
+    fn frc_fen_round_trip() {
+        use crate::chess::fen::Fen;
+        use std::{
+            fs::File,
+            io::{BufRead, BufReader},
+        };
+
+        let fens = BufReader::new(File::open("assets/epds/frcperftsuite.epd").unwrap())
+            .lines()
+            .map(|l| l.unwrap().split_once(';').unwrap().0.trim().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(fens.len(), 960);
+        for fen in fens {
+            let parsed = Fen::parse(&fen).expect("Fen::parse failed");
+            let mut board = Board::empty(Rules::Chess960);
+            board.set_from_fen(&parsed);
+            assert_eq!(board.to_string(), fen);
         }
     }
 }
