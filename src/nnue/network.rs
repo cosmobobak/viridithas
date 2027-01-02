@@ -57,6 +57,8 @@ pub const PAWN_TUPLE_FEATURES: usize = 96 * 95 / 2;
 pub const THREAT_FEATURES: usize = 59808;
 /// The number of features present in the non-psqt part of the input.
 pub const AUX_FEATURES: usize = THREAT_FEATURES + PAWN_TUPLE_FEATURES;
+/// The number of features for move inputs.
+pub const CONT_FEATURES: usize = 3832 * 4;
 
 pub const L0_OUT: usize = 1024;
 pub const ACC_LEN: usize = L0_OUT * 2 / 2;
@@ -157,6 +159,7 @@ pub fn nnue_checksum() -> u64 {
 #[repr(C)]
 struct UnquantisedNetwork {
     l0_aux:        [f32; AUX_FEATURES * L0_OUT],
+    l0_cont:       [f32; CONT_FEATURES * L0_OUT],
     // extra bucket for the feature-factoriser.
     l0_weights:    [f32; 12 * 64 * L0_OUT * (BUCKETS + UNQUANTISED_HAS_FACTORISER as usize)],
     l0_biases:     [f32; L0_OUT],
@@ -177,6 +180,7 @@ struct UnquantisedNetwork {
 #[repr(C)]
 struct MergedNetwork {
     l0_aux:       [f32; AUX_FEATURES * L0_OUT],
+    l0_cont:      [f32; CONT_FEATURES * L0_OUT],
     l0_weights:   [f32; 12 * 64 * L0_OUT * BUCKETS],
     l0_biases:    [f32; L0_OUT],
     l1_weights: [[[f32; L1_OUT]; OUTPUT_BUCKETS]; L1_IN],
@@ -193,6 +197,7 @@ struct MergedNetwork {
 #[derive(PartialEq, Debug)]
 struct QuantisedNetwork {
     l0_aux:       [ i8; AUX_FEATURES * L0_OUT],
+    l0_cont:      [ i8; CONT_FEATURES * L0_OUT],
     l0_weights:   [i16; PSQT_FEATURES * L0_OUT * BUCKETS],
     l0_biases:    [i16; L0_OUT],
     l1_weights: [[[ i8; L1_OUT]; OUTPUT_BUCKETS]; L1_IN],
@@ -209,6 +214,7 @@ struct QuantisedNetwork {
 #[repr(C)]
 pub struct NNUEParams {
     pub l0_aux:       Align<[ i8; AUX_FEATURES * L0_OUT]>,
+    pub l0_cont:      Align<[ i8; CONT_FEATURES * L0_OUT]>,
     pub l0_weights:   Align<[i16; PSQT_FEATURES * L0_OUT * BUCKETS]>,
     pub l0_biases:    Align<[i16; L0_OUT]>,
     pub l1_weights:  [Align<[ i8; L1_IN * L1_OUT]>; OUTPUT_BUCKETS],
@@ -219,45 +225,45 @@ pub struct NNUEParams {
     pub l3_bias:           [[f32; HEADS]; OUTPUT_BUCKETS],
 }
 
-// const REPERMUTE_INDICES: [usize; L1_IN / 2] = {
-//     let mut indices = [0; L1_IN / 2];
-//     let mut i = 0;
-//     while i < L1_IN / 2 {
-//         indices[i] = i;
-//         i += 1;
-//     }
-//     indices
-// };
+const REPERMUTE_INDICES: [usize; L1_IN / 2] = {
+    let mut indices = [0; L1_IN / 2];
+    let mut i = 0;
+    while i < L1_IN / 2 {
+        indices[i] = i;
+        i += 1;
+    }
+    indices
+};
 
-const REPERMUTE_INDICES: [usize; L1_IN / 2] = [
-    90, 389, 169, 129, 124, 128, 379, 114, 494, 444, 137, 434, 26, 175, 176, 102, 432, 280, 205,
-    301, 17, 84, 316, 439, 451, 226, 349, 103, 314, 442, 69, 483, 75, 89, 250, 290, 331, 367, 144,
-    376, 21, 344, 406, 273, 225, 59, 195, 373, 201, 450, 362, 480, 165, 358, 131, 185, 459, 281,
-    346, 497, 319, 166, 475, 110, 403, 390, 383, 53, 399, 423, 481, 147, 11, 70, 268, 345, 435,
-    308, 125, 3, 467, 14, 413, 421, 337, 52, 107, 16, 429, 242, 153, 369, 93, 33, 158, 159, 355,
-    469, 414, 188, 350, 247, 168, 321, 347, 46, 86, 339, 510, 463, 445, 447, 130, 200, 212, 172,
-    461, 19, 151, 315, 266, 34, 239, 400, 81, 441, 473, 80, 285, 306, 471, 57, 49, 395, 386, 424,
-    412, 139, 112, 501, 291, 233, 279, 249, 48, 240, 375, 1, 115, 479, 465, 325, 364, 307, 31, 51,
-    23, 189, 335, 64, 78, 504, 28, 104, 370, 245, 45, 334, 220, 366, 8, 254, 122, 464, 161, 305,
-    236, 440, 120, 40, 484, 109, 378, 410, 72, 187, 73, 98, 385, 472, 478, 329, 145, 271, 324, 258,
-    384, 371, 388, 24, 113, 320, 323, 415, 407, 146, 164, 394, 365, 63, 162, 106, 216, 160, 311,
-    409, 68, 156, 490, 270, 121, 36, 65, 7, 96, 336, 500, 192, 136, 453, 278, 431, 436, 261, 213,
-    38, 487, 356, 174, 149, 433, 190, 299, 198, 132, 259, 374, 506, 351, 138, 456, 437, 382, 180,
-    488, 341, 489, 303, 154, 263, 118, 155, 231, 134, 148, 330, 2, 10, 243, 246, 206, 20, 244, 142,
-    283, 248, 211, 126, 256, 179, 222, 260, 295, 502, 44, 99, 276, 430, 402, 79, 310, 42, 232, 508,
-    74, 202, 267, 101, 457, 462, 507, 470, 217, 416, 237, 343, 214, 0, 92, 492, 312, 503, 18, 401,
-    50, 181, 218, 408, 304, 35, 177, 326, 396, 193, 182, 178, 25, 327, 499, 292, 398, 238, 170,
-    264, 71, 454, 184, 317, 309, 253, 380, 91, 333, 348, 425, 88, 491, 173, 163, 511, 141, 194,
-    485, 105, 97, 466, 392, 476, 100, 9, 241, 6, 300, 322, 191, 37, 29, 405, 443, 30, 287, 223,
-    391, 41, 360, 458, 397, 83, 13, 419, 452, 95, 313, 468, 352, 234, 219, 62, 54, 208, 255, 135,
-    393, 277, 22, 252, 140, 474, 477, 338, 224, 152, 377, 297, 361, 67, 482, 197, 85, 87, 460, 455,
-    428, 262, 229, 486, 449, 282, 127, 368, 186, 411, 15, 60, 298, 354, 509, 183, 269, 272, 123,
-    294, 150, 332, 493, 498, 94, 167, 209, 47, 353, 116, 496, 446, 227, 505, 342, 265, 77, 340, 76,
-    448, 55, 207, 363, 108, 82, 418, 210, 251, 427, 4, 215, 143, 196, 420, 61, 381, 286, 318, 422,
-    171, 32, 417, 119, 359, 43, 204, 228, 387, 157, 275, 66, 284, 438, 426, 274, 5, 27, 257, 296,
-    289, 372, 328, 357, 133, 404, 235, 293, 302, 288, 230, 111, 39, 12, 58, 495, 203, 56, 221, 199,
-    117,
-];
+// const REPERMUTE_INDICES: [usize; L1_IN / 2] = [
+//     90, 389, 169, 129, 124, 128, 379, 114, 494, 444, 137, 434, 26, 175, 176, 102, 432, 280, 205,
+//     301, 17, 84, 316, 439, 451, 226, 349, 103, 314, 442, 69, 483, 75, 89, 250, 290, 331, 367, 144,
+//     376, 21, 344, 406, 273, 225, 59, 195, 373, 201, 450, 362, 480, 165, 358, 131, 185, 459, 281,
+//     346, 497, 319, 166, 475, 110, 403, 390, 383, 53, 399, 423, 481, 147, 11, 70, 268, 345, 435,
+//     308, 125, 3, 467, 14, 413, 421, 337, 52, 107, 16, 429, 242, 153, 369, 93, 33, 158, 159, 355,
+//     469, 414, 188, 350, 247, 168, 321, 347, 46, 86, 339, 510, 463, 445, 447, 130, 200, 212, 172,
+//     461, 19, 151, 315, 266, 34, 239, 400, 81, 441, 473, 80, 285, 306, 471, 57, 49, 395, 386, 424,
+//     412, 139, 112, 501, 291, 233, 279, 249, 48, 240, 375, 1, 115, 479, 465, 325, 364, 307, 31, 51,
+//     23, 189, 335, 64, 78, 504, 28, 104, 370, 245, 45, 334, 220, 366, 8, 254, 122, 464, 161, 305,
+//     236, 440, 120, 40, 484, 109, 378, 410, 72, 187, 73, 98, 385, 472, 478, 329, 145, 271, 324, 258,
+//     384, 371, 388, 24, 113, 320, 323, 415, 407, 146, 164, 394, 365, 63, 162, 106, 216, 160, 311,
+//     409, 68, 156, 490, 270, 121, 36, 65, 7, 96, 336, 500, 192, 136, 453, 278, 431, 436, 261, 213,
+//     38, 487, 356, 174, 149, 433, 190, 299, 198, 132, 259, 374, 506, 351, 138, 456, 437, 382, 180,
+//     488, 341, 489, 303, 154, 263, 118, 155, 231, 134, 148, 330, 2, 10, 243, 246, 206, 20, 244, 142,
+//     283, 248, 211, 126, 256, 179, 222, 260, 295, 502, 44, 99, 276, 430, 402, 79, 310, 42, 232, 508,
+//     74, 202, 267, 101, 457, 462, 507, 470, 217, 416, 237, 343, 214, 0, 92, 492, 312, 503, 18, 401,
+//     50, 181, 218, 408, 304, 35, 177, 326, 396, 193, 182, 178, 25, 327, 499, 292, 398, 238, 170,
+//     264, 71, 454, 184, 317, 309, 253, 380, 91, 333, 348, 425, 88, 491, 173, 163, 511, 141, 194,
+//     485, 105, 97, 466, 392, 476, 100, 9, 241, 6, 300, 322, 191, 37, 29, 405, 443, 30, 287, 223,
+//     391, 41, 360, 458, 397, 83, 13, 419, 452, 95, 313, 468, 352, 234, 219, 62, 54, 208, 255, 135,
+//     393, 277, 22, 252, 140, 474, 477, 338, 224, 152, 377, 297, 361, 67, 482, 197, 85, 87, 460, 455,
+//     428, 262, 229, 486, 449, 282, 127, 368, 186, 411, 15, 60, 298, 354, 509, 183, 269, 272, 123,
+//     294, 150, 332, 493, 498, 94, 167, 209, 47, 353, 116, 496, 446, 227, 505, 342, 265, 77, 340, 76,
+//     448, 55, 207, 363, 108, 82, 418, 210, 251, 427, 4, 215, 143, 196, 420, 61, 381, 286, 318, 422,
+//     171, 32, 417, 119, 359, 43, 204, 228, 387, 157, 275, 66, 284, 438, 426, 274, 5, 27, 257, 296,
+//     289, 372, 328, 357, 133, 404, 235, 293, 302, 288, 230, 111, 39, 12, 58, 495, 203, 56, 221, 199,
+//     117,
+// ];
 
 impl UnquantisedNetwork {
     /// Convert a parameter file generated by bullet into a merged parameter set,
@@ -305,6 +311,11 @@ impl UnquantisedNetwork {
         // copy the threat weights
         for i in 0..AUX_FEATURES * L0_OUT {
             net.l0_aux[i] = self.l0_aux[i];
+        }
+
+        // copy the continuation weights
+        for i in 0..CONT_FEATURES * L0_OUT {
+            net.l0_cont[i] = self.l0_cont[i];
         }
 
         // copy the biases
@@ -525,6 +536,16 @@ impl MergedNetwork {
             *tgt = scaled.clamp(f32::from(i8::MIN), f32::from(i8::MAX)).round() as i8;
         }
 
+        // transfer the continuation plane weights:
+        for (src, tgt) in self.l0_cont.iter().zip(net.l0_cont.iter_mut()) {
+            let scaled = *src * f32::from(QA);
+            if scaled.abs() > QA_BOUND {
+                eprintln!("continuation plane weight {scaled} is too large (max = {QA_BOUND})");
+            }
+            // directly hard-quantised to i8.
+            *tgt = scaled.clamp(f32::from(i8::MIN), f32::from(i8::MAX)).round() as i8;
+        }
+
         // quantise the FT biases
         for (src, tgt) in self.l0_biases.iter().zip(net.l0_biases.iter_mut()) {
             let scaled = *src * f32::from(QA);
@@ -583,7 +604,10 @@ impl QuantisedNetwork {
         repermute_l0_bias(&mut net.l0_biases, &self.l0_biases);
 
         // repermute the threat plane weights
-        repermute_l0_aux(&mut net.l0_aux, &self.l0_aux);
+        repermute_l0_aux_cont::<{ AUX_FEATURES * L0_OUT }>(&mut net.l0_aux, &self.l0_aux);
+
+        // repermute the continuation plane weights
+        repermute_l0_aux_cont::<{ CONT_FEATURES * L0_OUT }>(&mut net.l0_cont, &self.l0_cont);
 
         // transpose FT weights and biases so that packus transposes it back to the intended order
         if use_simd {
@@ -633,18 +657,23 @@ impl QuantisedNetwork {
 
             let mut i8_regs = vec![[0i8; 8]; num_regs];
 
-            // now the same for the threat plane weights
-            let mut threat_weights: Vec<&mut PermChunk<i8>> =
-                net.l0_aux.chunks_exact_const_mut().iter_mut().collect();
-            for row in 0..AUX_FEATURES {
-                let base = row * L0_OUT / num_chunks;
-                for i in (0..L1_IN / num_chunks).step_by(num_regs) {
-                    for j in 0..num_regs {
-                        i8_regs[j] = *threat_weights[base + i + j];
-                    }
+            // now the same for the threat and continuation plane weights
+            for (weights, rows) in [
+                (&mut net.l0_aux[..], AUX_FEATURES),
+                (&mut net.l0_cont[..], CONT_FEATURES),
+            ] {
+                let mut weights: Vec<&mut PermChunk<i8>> =
+                    weights.as_chunks_mut().0.iter_mut().collect();
+                for row in 0..rows {
+                    let base = row * L0_OUT / num_chunks;
+                    for i in (0..L1_IN / num_chunks).step_by(num_regs) {
+                        for j in 0..num_regs {
+                            i8_regs[j] = *weights[base + i + j];
+                        }
 
-                    for j in 0..num_regs {
-                        *threat_weights[base + i + j] = i8_regs[order[j]];
+                        for j in 0..num_regs {
+                            *weights[base + i + j] = i8_regs[order[j]];
+                        }
                     }
                 }
             }
@@ -769,11 +798,9 @@ fn repermute_l0_psqt_bucket(
     }
 }
 
-fn repermute_l0_aux(
-    tgt: &mut Align<[i8; AUX_FEATURES * L0_OUT]>,
-    unsorted: &[i8; AUX_FEATURES * L0_OUT],
-) {
-    for i in 0..AUX_FEATURES {
+fn repermute_l0_aux_cont<const F: usize>(tgt: &mut Align<[i8; F]>, unsorted: &[i8; F]) {
+    const { assert!(F.is_multiple_of(L0_OUT)) }
+    for i in 0..F / L0_OUT {
         let feature = i * L0_OUT;
         for (tgt_index, src_index) in REPERMUTE_INDICES.iter().copied().enumerate() {
             tgt[feature + tgt_index] = unsorted[feature + src_index];
