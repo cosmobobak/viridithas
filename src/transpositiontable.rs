@@ -528,49 +528,21 @@ mod tests {
     #[cfg_attr(miri, ignore)] // too slow.
     fn memset_correct() {
         #![allow(clippy::undocumented_unsafe_blocks)]
-        let mut x = vec![1u8; 2048];
-        let pool = threadpool::make_worker_threads(1);
-        unsafe {
-            threaded_memset_zero(x.as_mut_ptr().cast(), x.len(), &pool);
-        }
-        for (i, v) in x.iter().enumerate() {
-            assert_eq!(*v, 0, "unset at index {i}");
-        }
-
-        x = vec![1u8; 2048];
-        let pool = threadpool::make_worker_threads(2);
-        unsafe {
-            threaded_memset_zero(x.as_mut_ptr().cast(), x.len(), &pool);
-        }
-        for (i, v) in x.iter().enumerate() {
-            assert_eq!(*v, 0, "unset at index {i}");
-        }
-
-        x = vec![1u8; 2048];
-        let pool = threadpool::make_worker_threads(7);
-        unsafe {
-            threaded_memset_zero(x.as_mut_ptr().cast(), x.len(), &pool);
-        }
-        for (i, v) in x.iter().enumerate() {
-            assert_eq!(*v, 0, "unset at index {i}");
-        }
-
-        x = vec![1u8; 2048];
-        let pool = threadpool::make_worker_threads(1337);
-        unsafe {
-            threaded_memset_zero(x.as_mut_ptr().cast(), x.len(), &pool);
-        }
-        for (i, v) in x.iter().enumerate() {
-            assert_eq!(*v, 0, "unset at index {i}");
-        }
-
-        x = vec![1u8; 2048];
-        let pool = threadpool::make_worker_threads(5555);
-        unsafe {
-            threaded_memset_zero(x.as_mut_ptr().cast(), x.len(), &pool);
-        }
-        for (i, v) in x.iter().enumerate() {
-            assert_eq!(*v, 0, "unset at index {i}");
+        for n_threads in [1, 2, 7, 64, 512] {
+            let pool = threadpool::make_worker_threads(n_threads);
+            for len in [128, 2048] {
+                let mut x = vec![1u8; len];
+                unsafe {
+                    threaded_memset_zero(x.as_mut_ptr().cast(), x.len(), &pool);
+                }
+                for (i, v) in x.iter().enumerate() {
+                    assert_eq!(
+                        *v, 0,
+                        "unset at index {i} (threads={n_threads}, len={len})"
+                    );
+                }
+            }
+            pool.into_iter().for_each(threadpool::WorkerThread::join);
         }
     }
 }

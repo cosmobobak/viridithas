@@ -25,33 +25,33 @@ jobs:
           - artifact: viridithas-linux-x86_64-v3
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            features: syzygy,zstd
+            features: syzygy
             flags: "-C target-feature=+crt-static -C target-cpu=x86-64-v3"
             bench: true
           - artifact: viridithas-linux-x86_64-v4
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            features: syzygy,zstd
+            features: syzygy
             flags: "-C target-feature=+crt-static,+gfni,+avx512bw,+avx512vl,+avx512vbmi,+avx512vbmi2,+avx512vnni,+avx512bitalg -C target-cpu=x86-64-v4"
             bench: false
           # ---- x86-64 Windows -----------------------------------------------
           - artifact: viridithas-windows-x86_64-v3.exe
             os: windows-2022
             target: x86_64-pc-windows-msvc
-            features: syzygy,zstd
+            features: syzygy
             flags: "-C target-feature=+crt-static -C target-cpu=x86-64-v3"
             bench: true
           - artifact: viridithas-windows-x86_64-v4.exe
             os: windows-2022
             target: x86_64-pc-windows-msvc
-            features: syzygy,zstd
+            features: syzygy
             flags: "-C target-feature=+crt-static,+gfni,+avx512bw,+avx512vl,+avx512vbmi,+avx512vbmi2,+avx512vnni,+avx512bitalg -C target-cpu=x86-64-v4"
             bench: false
           # ---- Apple Silicon macOS ------------------------------------------
           - artifact: viridithas-macos-aarch64
             os: macos-15
             target: aarch64-apple-darwin
-            features: syzygy,zstd
+            features: syzygy
             flags: ""
             bench: true
           # ---- Generic static aarch64 ---------------------------------------
