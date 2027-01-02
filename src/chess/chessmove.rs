@@ -195,13 +195,13 @@ impl Display for MoveDisplay {
             let mut to = self.m.to();
             // fix up castling moves for normal UCI.
             if self.m.is_castle() {
-                to = match to {
-                    Square::H1 => Square::G1,
-                    Square::A1 => Square::C1,
-                    Square::H8 => Square::G8,
-                    Square::A8 => Square::C8,
-                    _ => unreachable!(),
-                }
+                to = match (self.m.from(), to) {
+                    (Square::E1, Square::H1) => Square::G1,
+                    (Square::E1, Square::A1) => Square::C1,
+                    (Square::E8, Square::H8) => Square::G8,
+                    (Square::E8, Square::A8) => Square::C8,
+                    _ => to,
+                };
             }
             if let Some(promo) = self.m.promotion_type() {
                 let pchar = promo.promo_char().unwrap_or('?');
@@ -272,5 +272,18 @@ mod tests {
                 assert!(m.is_valid());
             }
         }
+    }
+
+    #[test]
+    fn test_nonclassical_castle_display_does_not_panic() {
+        use super::*;
+
+        let nonclassical = Move::new_with_flags(Square::F1, Square::G1, MoveFlags::Castle);
+        assert_eq!(nonclassical.display(Rules::Classical).to_string(), "f1g1");
+        assert_eq!(nonclassical.display(Rules::Chess960).to_string(), "f1g1");
+
+        let classical = Move::new_with_flags(Square::E1, Square::H1, MoveFlags::Castle);
+        assert_eq!(classical.display(Rules::Classical).to_string(), "e1g1");
+        assert_eq!(classical.display(Rules::Chess960).to_string(), "e1h1");
     }
 }
