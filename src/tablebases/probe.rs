@@ -42,15 +42,34 @@ pub struct WdlDtzResult {
 
 /// Loads Syzygy tablebases stored in `syzygy_path` location.
 pub fn init(syzygy_path: &str, control: &Control) {
-    // SAFETY: Not much.
     #[cfg(feature = "syzygy")]
-    unsafe {
-        let path = CString::new(syzygy_path).unwrap();
-        let res = tb_init(path.as_ptr());
-        assert!(res, "Failed to load Syzygy tablebases from {syzygy_path}");
+    {
+        static TB_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = TB_INIT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Ok(path) = CString::new(syzygy_path) else {
+            eprintln!("info string Invalid SyzygyPath containing NUL byte");
+            // SAFETY: `c""` is a valid NUL-terminated C string and `TB_INIT_LOCK` serialises `tb_init`.
+            unsafe {
+                let _ = tb_init(c"".as_ptr());
+            }
+            control
+                .syzygy_enabled
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+            return;
+        };
+        // SAFETY: `path` is a valid NUL-terminated C string and `TB_INIT_LOCK` serialises `tb_init` and `TB_LARGEST` reads.
+        let (res, largest) = unsafe {
+            let ok = tb_init(path.as_ptr());
+            (ok, TB_LARGEST)
+        };
+        if !res {
+            eprintln!("info string Failed to load Syzygy tablebases from {syzygy_path}");
+        }
         control
             .syzygy_enabled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+            .store(res && largest > 0, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -115,6 +134,10 @@ pub fn get_root_wdl_dtz(board: &Board) -> Option<WdlDtzResult> {
     const WHITE: bool = true;
     const BLACK: bool = false;
 
+    if board.castling_rights() != CastlingRights::default() {
+        return None;
+    }
+
     // SAFETY: Not much.
     #[cfg(feature = "syzygy")]
     unsafe {
@@ -166,7 +189,8 @@ pub fn get_root_wdl_dtz(board: &Board) -> Option<WdlDtzResult> {
         for &m in moves.iter_moves() {
             if m.from() == from
                 && m.to() == to
-                && (promotion == 0 || m.promotion_type() == promo_piece_type)
+                && m.promotion_type() == promo_piece_type
+                && board.is_legal(m)
             {
                 return Some(WdlDtzResult {
                     wdl,
@@ -184,7 +208,11 @@ pub fn get_root_wdl_dtz(board: &Board) -> Option<WdlDtzResult> {
 
 /// Checks if there's a tablebase move and returns it as [Some], otherwise [None].
 pub fn get_tablebase_move(board: &Board, control: &Control) -> Option<(Move, i32)> {
-    if board.state.bbs.occupied().count() > u32::from(get_max_pieces_count(control)) {
+    if !control
+        .syzygy_enabled
+        .load(std::sync::atomic::Ordering::Relaxed)
+        || board.state.bbs.occupied().count() > u32::from(get_max_pieces_count(control))
+    {
         return None;
     }
 
@@ -358,5 +386,34 @@ mod tests {
             Some("Qxa3")
         ));
         assert!(value >= MINIMUM_TB_WIN_SCORE);
+    }
+
+    #[test]
+    #[cfg(feature = "syzygy")]
+    fn init_handles_empty_invalid_and_nul_paths() {
+        if std::env::var_os("SYZYGY_PATH").is_some() {
+            return;
+        }
+        let control = Control::default();
+        for path in ["", "<empty>", "/nonexistent/syzygy/path", "bad\0path"] {
+            control
+                .syzygy_enabled
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            init(path, &control);
+            assert!(
+                !control
+                    .syzygy_enabled
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                "expected syzygy_enabled to be false for path {path:?}"
+            );
+            assert_eq!(get_max_pieces_count(&control), 0);
+        }
+    }
+
+    #[test]
+    fn root_probe_rejects_positions_with_castling_rights() {
+        let board = Board::from_fen("4k3/8/8/8/8/8/8/R3K3 w Q - 0 1").unwrap();
+        assert!(get_wdl(&board).is_none());
+        assert!(get_root_wdl_dtz(&board).is_none());
     }
 }

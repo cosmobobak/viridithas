@@ -108,19 +108,25 @@ impl<'scope, 'env> ScopeExt<'scope, 'env> for Scope<'scope, 'env> {
     }
 }
 
+const WORKER_STACK_SIZE: usize = 8 * 1024 * 1024;
+
 fn make_worker_thread() -> WorkerThread {
     let (sender, receiver) = make_work_channel();
 
-    let handle = std::thread::spawn(move || {
-        while let Ok(work) = receiver.receiver.recv() {
-            work();
-            let (lock, cvar) = &*receiver.completion_signal;
-            let mut completed = lock.lock().unwrap();
-            *completed = true;
-            drop(completed); // Release the lock before notifying
-            cvar.notify_one();
-        }
-    });
+    let handle = std::thread::Builder::new()
+        .name("viridithas-worker".into())
+        .stack_size(WORKER_STACK_SIZE)
+        .spawn(move || {
+            while let Ok(work) = receiver.receiver.recv() {
+                work();
+                let (lock, cvar) = &*receiver.completion_signal;
+                let mut completed = lock.lock().unwrap();
+                *completed = true;
+                drop(completed); // Release the lock before notifying
+                cvar.notify_one();
+            }
+        })
+        .expect("Failed to spawn worker thread");
 
     WorkerThread {
         handle,
@@ -184,6 +190,42 @@ mod tests {
             receiver_handle.join(); // Ensure we receive the value
         });
 
+        thread.join();
+    }
+
+    #[test]
+    fn test_worker_thread_deep_stack() {
+        #[inline(never)]
+        #[allow(clippy::large_stack_arrays)]
+        fn touch_deep_stack(depth: usize) -> u8 {
+            let mut buf = [0u8; 16 * 1024];
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                buf[0] = depth as u8;
+            }
+            std::hint::black_box(&mut buf);
+            if depth == 0 {
+                buf[0]
+            } else {
+                buf[0].wrapping_add(touch_deep_stack(depth - 1))
+            }
+        }
+
+        let thread = make_worker_thread();
+        let mut out = 0u8;
+
+        std::thread::scope(|s| {
+            let receiver_handle = s.spawn_into(
+                || {
+                    // 256 frames * 16 KiB = 4 MiB, exceeding default 2 MiB OS thread stacks.
+                    out = touch_deep_stack(256);
+                },
+                &thread,
+            );
+            receiver_handle.join();
+        });
+
+        assert_eq!(out, 128);
         thread.join();
     }
 }

@@ -49,11 +49,11 @@ x86-64-v4: tmp-dir
 	$(RMFILE) *.pdb
 
 aarch64-apple: tmp-dir
-	cargo rustc -r --target=aarch64-apple-darwin --features final-release -- -C target-feature=+crt-static -C profile-generate=$(TMPDIR) --emit link=$(LXE)-$(VERSION)-macos-aarch64
+	cargo rustc -r --target=aarch64-apple-darwin --features final-release -- -C profile-generate=$(TMPDIR) --emit link=$(LXE)-$(VERSION)-macos-aarch64
 	./$(LXE)-$(VERSION)-macos-aarch64 bench
 	llvm-profdata merge -o $(TMPDIR)/merged.profdata $(TMPDIR)/*.profraw
 
-	cargo rustc -r --target=aarch64-apple-darwin --features final-release -- -C target-feature=+crt-static -C profile-use=$(TMPDIR)/merged.profdata --emit link=$(LXE)-$(VERSION)-macos-aarch64
+	cargo rustc -r --target=aarch64-apple-darwin --features final-release -- -C profile-use=$(TMPDIR)/merged.profdata --emit link=$(LXE)-$(VERSION)-macos-aarch64
 
 	$(RMDIR) $(TMPDIR)
 
